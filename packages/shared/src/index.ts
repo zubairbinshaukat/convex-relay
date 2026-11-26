@@ -1,3 +1,16 @@
-export { MAX_HOSTNAME_LENGTH, SITE_SUFFIX, buildHostnamePair, isValidHostname, isValidLabel, type HostnamePairResult } from "./hostname.js";
+export {
+  MAX_HOSTNAME_LENGTH,
+  SITE_SUFFIX,
+  buildHostnamePair,
+  defaultProxyBase,
+  isHostnameWithinZone,
+  isValidHostname,
+  isValidLabel,
+  resolveProxyBase,
+  type HostnamePairResult,
+  type ProxyBaseResult,
+} from "./hostname.js";
 export { convexTargetSchema, hostnameSchema, subdomainSchema } from "./schemas.js";
+export { convexUrls, parseDeploymentInput, type ConvexUrls } from "./convex.js";
+export * from "./api.js";
 export * from "./auth.js";

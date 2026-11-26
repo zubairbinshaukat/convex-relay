@@ -1,10 +1,12 @@
 import { CfApiError, type CfErrorCode, type CfMessage } from "./errors.js";
 import {
+  accountSchema,
   envelopeSchema,
   echSettingSchema,
   tokenVerifySchema,
   workersDomainSchema,
   zoneSchema,
+  type Account,
   type EchValue,
   type PutWorkersDomainInput,
   type TokenStatus,
@@ -24,6 +26,9 @@ export const PERMISSIONS = {
   workersScriptsEdit: "Account > Workers Scripts > Edit",
   workersRoutesEdit: "Zone > Workers Routes > Edit",
   dnsEdit: "Zone > DNS > Edit",
+  accountSettingsRead: "Account > Account Settings > Read",
+  /** Only needed for external domains (Mode B). */
+  sslEdit: "Zone > SSL and Certificates > Edit",
 } as const;
 
 export interface CfClientOptions {
@@ -126,6 +131,54 @@ export class CfClient {
       if (page >= (resultInfo?.total_pages ?? 1)) break;
     }
     return zones;
+  }
+
+  /** `GET /zones/{zoneId}`. */
+  async getZone(zoneId: string): Promise<Zone> {
+    const { result } = await this.#request({
+      operation: "getZone",
+      method: "GET",
+      path: `/zones/${encodeURIComponent(zoneId)}`,
+      permissions: [PERMISSIONS.zoneRead],
+    });
+    const z = this.#parse("getZone", zoneSchema, result);
+    return { id: z.id, name: z.name, status: z.status, accountId: z.account?.id ?? null };
+  }
+
+  /** `GET /accounts/{accountId}`: succeeds when the token can read account settings. */
+  async getAccount(): Promise<Account> {
+    const { result } = await this.#request({
+      operation: "getAccount",
+      method: "GET",
+      path: `/accounts/${encodeURIComponent(this.#accountId)}`,
+      permissions: [PERMISSIONS.accountSettingsRead],
+    });
+    const a = this.#parse("getAccount", accountSchema, result);
+    return { id: a.id, name: a.name ?? null };
+  }
+
+  /**
+   * Read-only probe: `GET /zones/{zoneId}/dns_records?per_page=1`. Succeeds when the token can at
+   * least read DNS, which is the closest side-effect-free check for "DNS > Edit" (E12).
+   */
+  async probeDnsAccess(zoneId: string): Promise<void> {
+    await this.#request({
+      operation: "probeDnsAccess",
+      method: "GET",
+      path: `/zones/${encodeURIComponent(zoneId)}/dns_records`,
+      query: { per_page: "1" },
+      permissions: [PERMISSIONS.dnsEdit],
+    });
+  }
+
+  /** Read-only probe: `GET /zones/{zoneId}/workers/routes`, the side-effect-free check for "Workers Routes > Edit" (E12). */
+  async probeWorkersRoutesAccess(zoneId: string): Promise<void> {
+    await this.#request({
+      operation: "probeWorkersRoutesAccess",
+      method: "GET",
+      path: `/zones/${encodeURIComponent(zoneId)}/workers/routes`,
+      permissions: [PERMISSIONS.workersRoutesEdit],
+    });
   }
 
   /** `GET /zones/{zoneId}/settings/ech`. */

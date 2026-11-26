@@ -69,6 +69,32 @@ describe("operations", () => {
     expect(JSON.parse(String(init.body))).toEqual({ value: "off" });
   });
 
+  it("getZone, getAccount and the read-only probes hit the expected endpoints", async () => {
+    const { client, fetchMock } = setup(
+      ok({ id: "z1", name: "a.org", status: "active", account: { id: "acct1" } }),
+      ok({ id: "acct1", name: "Acme" }),
+      ok([]),
+      ok([]),
+    );
+    expect(await client.getZone("z1")).toEqual({ id: "z1", name: "a.org", status: "active", accountId: "acct1" });
+    expect(await client.getAccount()).toEqual({ id: "acct1", name: "Acme" });
+    await client.probeDnsAccess("z1");
+    await client.probeWorkersRoutesAccess("z1");
+    expect(lastCall(fetchMock, 0).url.pathname).toBe("/client/v4/zones/z1");
+    expect(lastCall(fetchMock, 1).url.pathname).toBe("/client/v4/accounts/acct1");
+    const dns = lastCall(fetchMock, 2);
+    expect(dns.url.pathname).toBe("/client/v4/zones/z1/dns_records");
+    expect(dns.url.searchParams.get("per_page")).toBe("1");
+    expect(lastCall(fetchMock, 3).url.pathname).toBe("/client/v4/zones/z1/workers/routes");
+    for (let i = 0; i < 4; i++) expect(lastCall(fetchMock, i).init.method).toBe("GET");
+  });
+
+  it("probes report the exact missing permission on 403 (E12)", async () => {
+    const { client } = setup(fail(403, [{ code: 9109, message: "Unauthorized to access requested resource" }]));
+    const error = await client.probeDnsAccess("z1").catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "missing_permission", missingPermissions: [PERMISSIONS.dnsEdit] });
+  });
+
   it("lists, puts and deletes Workers custom domains", async () => {
     const { client, fetchMock } = setup(ok([domain]), ok(domain), ok(null));
     expect(await client.listWorkersDomains()).toEqual([

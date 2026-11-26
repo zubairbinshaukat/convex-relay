@@ -1,7 +1,7 @@
 # admin (Cloudflare Worker, API only)
 
 Admin API of Convex Relay: built-in login (password + authenticator code), sessions in D1, and
-(in later steps) the `/api` resource endpoints. No UI yet; the `/setup` screen arrives in M3.
+the `/api` resource endpoints (so far: zones, health, probe, audit; routes and deployments come next). No UI yet; the `/setup` screen arrives in M3.
 Cloudflare Access is not used: the built-in login is the only protection.
 
 Needs Node 22+ for Wrangler (the tests also run on Node 20) and pnpm.
@@ -33,7 +33,7 @@ Changing `SESSION_SECRET` makes stored TOTP secrets undecryptable. Recovery code
 pnpm install
 pnpm db:migrate         # applies /migrations to the LOCAL D1 only
 pnpm dev:admin          # wrangler dev on http://localhost:8787
-pnpm test               # whole workspace
+pnpm test               # whole workspace; Cloudflare and Convex are always mocked
 pnpm typecheck
 ```
 
@@ -49,6 +49,51 @@ All errors: `{ "error": { "code", "message", "hint" } }`.
 | POST | `/api/auth/login` | public. Body `{ username, password, code }` or `{ username, password, recoveryCode }` |
 | POST | `/api/auth/logout`, `/api/auth/logout-all` | session |
 | GET | `/api/me` | session |
+
+### Cloudflare zones (Mode A), health, probe, audit
+
+All of these need a session. `PATCH`/`POST` also need the `Origin` + JSON rules below. Cloudflare
+failures map to the standard error body: `missing_permission` -> 403 (the hint names the exact token
+permission, E12), `rate_limited` -> 429, other Cloudflare problems -> 502 (never 401, which means
+"log in again"). The API token never appears in any response or log.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/api/zones` | | `{ zones: [{ id, name, status, configured, enabled, proxyBase, defaultProxyBase, routeCount, ech, echError, missing, updatedAt }] }` |
+| PATCH | `/api/zones/:zoneId` | `{ enabled?, proxyBase?, expectedUpdatedAt? }` (at least one of the first two) | `{ zone: { id, name, enabled, proxyBase, updatedAt } }` |
+| POST | `/api/zones/:zoneId/ech-off` | `{}` | `{ zoneId, ech, verified }` |
+| GET | `/api/health` | | `{ ok, checks: { db, kv, accountId, token, permissions } }` |
+| POST | `/api/probe` | `{ target }` | `{ deployment, cloud: { url, ok, status, error }, site: { ... } }` |
+| GET | `/api/audit` | `limit` (1-200, default 50), `cursor`, `action`, `from`, `to` | `{ entries: [{ id, at, actor, action, subject, result, detail }], nextCursor }` |
+
+- **Zones.** The list merges Cloudflare's zones with D1 `domains` rows. A zone with no row shows
+  `configured: false`, `enabled: false` and the default base `proxy.<zone>`. A row whose zone Cloudflare
+  no longer returns is listed with `missing: true` (E16) and is never deleted. ECH is read live per
+  zone; a failed read gives `ech: null` plus `echError` for that zone only. At most 40 zones get an ECH
+  read per request (enabled zones first; the rest report `echError.code = "ech_not_read"`) to stay inside
+  the free plan's 50 subrequests.
+- **PATCH.** Upserts the row (`mode = cloudflare`; a row created by PATCH starts disabled unless
+  `enabled: true` is sent). `proxyBase` is a full hostname that is the zone or inside it
+  (`proxy.rulebox.org`); `""` means the bare zone and is stored as the zone name. Pass the `updatedAt`
+  you last saw as `expectedUpdatedAt` (or `null` if the zone was not configured yet): a mismatch
+  answers 409 `conflict` and nothing is written (E14). The change is audited as `zone.update`.
+- **ech-off.** The only place the admin changes a Cloudflare zone setting. PATCHes `ech` to `off`,
+  re-reads it and returns what Cloudflare reports (`verified: false` if the re-read failed and the value
+  is the PATCH echo). Audited as `zone.ech_off` (ok or error).
+- **Health.** Always answers 200 with the findings. `permissions.items` lists the token permissions from
+  PRD section 9 step 3 by their dashboard names. Cloudflare has no way to list a token's permissions
+  without extra access, so each one is tested with a read-only call: a 403 gives `missing` (and the name
+  appears in `permissions.missing`); a working read gives `ok` for Read permissions and `unverified` for
+  Edit permissions, because Edit cannot be proven without changing something. Only `missing` fails
+  the overall `ok`. `Zone > SSL and Certificates > Edit` is optional (Mode B) and never probed.
+- **Probe.** `target` is a deployment name (`gallant-civet-568`), `https://<name>.convex.cloud` or
+  `https://<name>.convex.site`; anything else is 400 `invalid_target` (E5). Only the validated name is
+  used, to build `https://<name>.convex.cloud/version` and `.convex.site/version`. The server never
+  fetches a user-supplied URL, never follows redirects (a 3xx is reported as `error: "redirect"`), and
+  times out after 5 s (`error: "timeout"`). A deployment that is down is a 200 with `ok: false`.
+- **Audit.** Newest first, keyset-paginated: pass `nextCursor` back as `cursor`. `action` is an exact
+  match. `from` is inclusive; `to` includes its whole day when it is a date (`YYYY-MM-DD`). Times need a
+  zone (`2026-11-27T10:00:00Z`; encode `+` as `%2B`). Bad values are 400 `invalid_request`.
 
 Every other `/api` path needs a valid session cookie (`__Host-session`) and answers 401 otherwise.
 

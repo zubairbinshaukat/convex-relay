@@ -26,6 +26,9 @@ importers:
 
   apps/admin:
     dependencies:
+      '@convex-relay/cf-client':
+        specifier: workspace:*
+        version: link:../../packages/cf-client
       '@convex-relay/shared':
         specifier: workspace:*
         version: link:../../packages/shared

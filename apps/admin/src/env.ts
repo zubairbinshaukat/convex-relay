@@ -1,3 +1,5 @@
+import type { Deps } from "./cloudflare.js";
+
 export interface Env {
   DB: D1Database;
   RELAY_ROUTES: KVNamespace;
@@ -22,4 +24,4 @@ export interface SessionInfo {
   expiresAt: string;
 }
 
-export type AppEnv = { Bindings: Env; Variables: { session: SessionInfo } };
+export type AppEnv = { Bindings: Env; Variables: { session: SessionInfo; deps: Deps } };

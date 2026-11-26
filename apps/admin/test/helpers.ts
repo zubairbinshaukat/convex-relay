@@ -1,8 +1,10 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, vi } from "vitest";
+import { sha256Hex } from "../src/crypto/bytes.js";
+import { generateSessionToken } from "../src/crypto/recovery.js";
 import { base32Decode, totp } from "../src/crypto/totp.js";
-import worker, { type Env } from "../src/index.js";
+import worker, { createApp, type Deps, type Env } from "../src/index.js";
 
 export const ORIGIN = `https://${env.ADMIN_HOST}`;
 export const PASSWORD = "correct horse battery staple";
@@ -18,6 +20,8 @@ export interface CallOptions {
   ip?: string;
   headers?: Record<string, string>;
   env?: Partial<Env>;
+  /** Replace the Cloudflare client / fetch the app uses (see akeCloudflare). */
+  deps?: Partial<Deps>;
 }
 
 /** Call the Worker's fetch handler like the runtime would. */
@@ -31,11 +35,10 @@ export async function call(path: string, options: CallOptions = {}): Promise<Res
   headers.set("cf-connecting-ip", options.ip ?? "203.0.113.7");
   const body = options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
   const ctx = createExecutionContext();
-  const response = await worker.fetch(
-    new Request(`https://admin.test.example${path}`, { method, headers, ...(body === undefined ? {} : { body }) }),
-    { ...env, ...options.env } as Env,
-    ctx,
-  );
+  const request = new Request(`https://admin.test.example${path}`, { method, headers, ...(body === undefined ? {} : { body }) });
+  // The vitest config cannot override wrangler.toml vars, so tests set the account id here.
+  const testEnv = { ...env, CF_ACCOUNT_ID: "acct-test", ...options.env } as Env;
+  const response = options.deps ? await createApp(options.deps).fetch(request, testEnv, ctx) : await worker.fetch(request, testEnv, ctx);
   await waitOnExecutionContext(ctx);
   return response;
 }
@@ -46,7 +49,7 @@ export async function json<T = Record<string, unknown>>(response: Response): Pro
 
 export async function resetDb(): Promise<void> {
   await env.DB.batch(
-    ["sessions", "recovery_codes", "auth_attempts", "audit_log", "admin"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+    ["sessions", "recovery_codes", "auth_attempts", "audit_log", "admin", "routes", "domains"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
   );
 }
 
@@ -107,3 +110,22 @@ export function sessionCookie(response: Response): string {
 
 export const rows = async <T = Record<string, unknown>>(sql: string, ...binds: unknown[]): Promise<T[]> =>
   (await env.DB.prepare(sql).bind(...binds).all<T>()).results;
+
+/**
+ * Insert an admin and a live session straight into D1 (no PBKDF2 / TOTP) and return the Cookie
+ * header value. For tests that are about something other than login.
+ */
+export async function createSession(username = USERNAME): Promise<string> {
+  const token = generateSessionToken();
+  const now = new Date();
+  const adminId = crypto.randomUUID();
+  await env.DB.batch([
+    env.DB
+      .prepare("INSERT INTO admin (id, username, password_hash, password_salt, totp_secret_enc, created_at, updated_at) VALUES (?1, ?2, 'x', 'x', 'x', ?3, ?3)")
+      .bind(adminId, username, now.toISOString()),
+    env.DB
+      .prepare("INSERT INTO sessions (id_hash, admin_id, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)")
+      .bind(await sha256Hex(token), adminId, now.toISOString(), new Date(now.getTime() + 3_600_000).toISOString()),
+  ]);
+  return `__Host-session=${token}`;
+}

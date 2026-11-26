@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@convex-relay/cf-client": "workspace:*",
     "@convex-relay/shared": "workspace:*",
     "hono": "4.13.22",
     "zod": "4.6.6"

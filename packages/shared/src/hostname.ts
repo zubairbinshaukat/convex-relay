@@ -41,3 +41,30 @@ export function buildHostnamePair(name: string, base: string): HostnamePairResul
   if (site.length > MAX_HOSTNAME_LENGTH) return { ok: false, reason: "too_long" };
   return { ok: true, cloud, site };
 }
+
+/** True when `hostname` is `zone` itself or a subdomain of it. Both must already be lower-case. */
+export function isHostnameWithinZone(hostname: string, zone: string): boolean {
+  return hostname === zone || hostname.endsWith(`.${zone}`);
+}
+
+/** Default proxy base for a zone (PRD D2). */
+export function defaultProxyBase(zoneName: string): string {
+  return `proxy.${zoneName}`;
+}
+
+export type ProxyBaseResult =
+  | { ok: true; proxyBase: string }
+  | { ok: false; reason: "invalid_hostname" | "outside_zone" };
+
+/**
+ * Resolve the proxy base the owner typed for a zone (PRD 3.1). The empty string means the bare
+ * zone (`<name>.<zone>`); anything else must be a valid hostname that is the zone or inside it.
+ */
+export function resolveProxyBase(input: string, zoneName: string): ProxyBaseResult {
+  const zone = zoneName.toLowerCase();
+  const value = input.trim().toLowerCase();
+  if (value === "") return { ok: true, proxyBase: zone };
+  if (!isValidHostname(value)) return { ok: false, reason: "invalid_hostname" };
+  if (!isHostnameWithinZone(value, zone)) return { ok: false, reason: "outside_zone" };
+  return { ok: true, proxyBase: value };
+}

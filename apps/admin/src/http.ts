@@ -18,11 +18,21 @@ export async function readJson<T>(c: Context<AppEnv>, schema: ZodType<T>): Promi
   } catch {
     throw new ApiError(400, "invalid_json", "Request body is not valid JSON.", "Send a JSON object.");
   }
-  const parsed = schema.safeParse(json);
+  return validate(schema, json, "Fix the request body and retry.");
+}
+
+/** Zod-validate any value; the first issue becomes the 400 `invalid_request` message. */
+export function validate<T>(schema: ZodType<T>, value: unknown, hint: string): T {
+  const parsed = schema.safeParse(value);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-    throw new ApiError(400, "invalid_request", `${where}${issue?.message ?? "Invalid request."}`, "Fix the request body and retry.");
+    throw new ApiError(400, "invalid_request", `${where}${issue?.message ?? "Invalid request."}`, hint);
   }
   return parsed.data;
+}
+
+/** Zod-validate the query string (first value of each key). */
+export function readQuery<T>(c: Context<AppEnv>, schema: ZodType<T>): T {
+  return validate(schema, c.req.query(), "Fix the query string and retry.");
 }

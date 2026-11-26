@@ -14,3 +14,12 @@ export async function audit(db: D1Database, entry: AuditEntry): Promise<void> {
     .bind(new Date().toISOString(), entry.actor, entry.action, entry.subject ?? null, entry.result, entry.detail ?? null)
     .run();
 }
+
+/** For paths where the audited action already happened elsewhere: a failed audit write must not turn a success into a 500. */
+export async function auditBestEffort(db: D1Database, entry: AuditEntry): Promise<void> {
+  try {
+    await audit(db, entry);
+  } catch (error) {
+    console.error("audit_write_failed", error instanceof Error ? error.name : "unknown");
+  }
+}

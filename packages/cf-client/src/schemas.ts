@@ -20,6 +20,8 @@ export const zoneSchema = z.object({
   account: z.object({ id: z.string() }).optional(),
 });
 
+export const accountSchema = z.object({ id: z.string(), name: z.string().optional() });
+
 export const echSettingSchema = z.object({
   value: z.enum(["on", "off"]),
   editable: z.boolean().optional(),
@@ -44,6 +46,11 @@ export interface Zone {
   name: string;
   status: string;
   accountId: string | null;
+}
+
+export interface Account {
+  id: string;
+  name: string | null;
 }
 
 export type EchValue = "on" | "off";
