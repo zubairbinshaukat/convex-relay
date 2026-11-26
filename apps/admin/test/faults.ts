@@ -107,3 +107,73 @@ export async function kvEntries(): Promise<Record<string, string>> {
   for (const k of keys) entries[k.name] = (await env.RELAY_ROUTES.get(k.name)) ?? "";
   return entries;
 }
+
+/** Run `hook` right before a `batch` executes (another request "wins" between the read and the write, E14). */
+export function beforeBatch(db: D1Database, hook: () => Promise<void>): D1Database {
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop === "batch") {
+        return async (statements: D1PreparedStatement[]) => {
+          await hook();
+          return target.batch(statements);
+        };
+      }
+      const value = Reflect.get(target, prop) as unknown;
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+}
+
+/** Make `batch` calls fail (the whole transaction is rejected, nothing is applied). */
+export function failingBatch(db: D1Database, rule: FaultRule = {}): D1Database {
+  const state = { seen: 0, failed: 0 };
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop === "batch") {
+        return (statements: D1PreparedStatement[]) => (shouldFail(rule, state) ? boom() : target.batch(statements));
+      }
+      const value = Reflect.get(target, prop) as unknown;
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+}
+
+const REAL = Symbol("real statement");
+
+/**
+ * Counts what a free-plan Worker would count as subrequests on D1 and KV: every statement execution, every
+ * `batch` call (once) and every KV operation. Pass `db` / `kv` as `env` overrides; add the Cloudflare fake's
+ * `calls.length` and the probe fetches yourself.
+ */
+export function meter(db: D1Database, kv: KVNamespace) {
+  const counts = { d1: 0, kv: 0 };
+  const wrapStatement = (real: D1PreparedStatement): D1PreparedStatement => {
+    const wrapped = {
+      [REAL]: real,
+      bind: (...values: unknown[]) => wrapStatement(real.bind(...values)),
+      run: () => (counts.d1++, real.run()),
+      first: (column?: string) => (counts.d1++, column === undefined ? real.first() : real.first(column)),
+      all: () => (counts.d1++, real.all()),
+      raw: () => (counts.d1++, real.raw()),
+    };
+    return wrapped as unknown as D1PreparedStatement;
+  };
+  const meteredDb = new Proxy(db, {
+    get(target, prop) {
+      if (prop === "prepare") return (sql: string) => wrapStatement(target.prepare(sql));
+      if (prop === "batch") {
+        return (statements: D1PreparedStatement[]) => (counts.d1++, target.batch(statements.map((s) => ((s as unknown as Record<symbol, D1PreparedStatement>)[REAL] ?? s))));
+      }
+      const value = Reflect.get(target, prop) as unknown;
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+  const meteredKv = new Proxy(kv, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop) as unknown;
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => (counts.kv++, (value as (...a: unknown[]) => unknown).apply(target, args));
+    },
+  });
+  return { db: meteredDb, kv: meteredKv, counts, total: () => counts.d1 + counts.kv };
+}

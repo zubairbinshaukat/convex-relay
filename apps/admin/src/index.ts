@@ -7,9 +7,12 @@ import type { AppEnv, Env } from "./env.js";
 import { ApiError } from "./errors.js";
 import { healthRoutes } from "./health.js";
 import { csrfGuard, requireSession, securityHeaders } from "./middleware.js";
+import { aliasRoutes } from "./deployments/aliases.js";
 import { deploymentRoutes } from "./deployments/create.js";
+import { groupRoutes } from "./deployments/groups.js";
 import { routeRoutes } from "./deployments/routes.js";
 import { probeRoutes } from "./probe.js";
+import { transferRoutes } from "./transfer.js";
 import { zoneRoutes } from "./zones/routes.js";
 
 export type { Env } from "./env.js";
@@ -36,6 +39,9 @@ export function createApp(overrides: Partial<Deps> = {}): Hono<AppEnv> {
   app.route("/api/probe", probeRoutes);
   app.route("/api/audit", auditRoutes);
   app.route("/api/deployments", deploymentRoutes);
+  app.route("/api/deployments", groupRoutes);
+  app.route("/api/deployments", aliasRoutes);
+  app.route("/api", transferRoutes);
   app.route("/api/routes", routeRoutes);
 
   app.get("/api/me", (c) => {

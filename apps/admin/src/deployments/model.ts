@@ -16,6 +16,7 @@ export interface RouteRow {
   status: string;
   status_detail: string | null;
   last_checked_at: string | null;
+  is_primary: number;
   created_at: string;
   updated_at: string;
   domain_name: string;
@@ -26,7 +27,7 @@ export interface RouteRow {
 }
 
 export const ROUTE_SELECT = `SELECT r.id, r.domain_id, r.deployment_group, r.project_label, r.hostname, r.kind, r.target_url, r.enabled,
-  r.cf_resource_type, r.cf_resource_id, r.status, r.status_detail, r.last_checked_at, r.created_at, r.updated_at,
+  r.cf_resource_type, r.cf_resource_id, r.status, r.status_detail, r.last_checked_at, r.is_primary, r.created_at, r.updated_at,
   d.name AS domain_name, d.mode AS domain_mode, d.enabled AS domain_enabled, d.zone_id AS zone_id, d.proxy_base AS proxy_base
   FROM routes r JOIN domains d ON d.id = r.domain_id`;
 

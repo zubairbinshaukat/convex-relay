@@ -14,8 +14,9 @@ interface Endpoint {
 }
 
 const ROUTE = "00000000-0000-4000-8000-000000000000";
+const GROUP = "00000000-0000-4000-8000-000000000001";
 
-/** Every endpoint added in M2 steps 2a and 2b. */
+/** Every endpoint added in M2 steps 2a, 2b and 2c. */
 const ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/api/zones" },
   { method: "PATCH", path: `/api/zones/${Z1}`, body: { enabled: true } },
@@ -29,6 +30,17 @@ const ENDPOINTS: Endpoint[] = [
   { method: "PATCH", path: `/api/routes/${ROUTE}`, body: { enabled: false, expectedUpdatedAt: "x" }, workStatus: 404 },
   { method: "DELETE", path: `/api/routes/${ROUTE}`, workStatus: 404 },
   { method: "POST", path: `/api/routes/${ROUTE}/check`, body: {}, workStatus: 404 },
+  { method: "GET", path: "/api/deployments" },
+  { method: "GET", path: `/api/deployments/${GROUP}`, workStatus: 404 },
+  { method: "PATCH", path: `/api/deployments/${GROUP}`, body: { target: "gallant-civet-568", expectedUpdatedAt: "x" }, workStatus: 404 },
+  { method: "PATCH", path: `/api/deployments/${GROUP}?dryRun=1`, body: { projectLabel: "x", expectedUpdatedAt: "x" }, workStatus: 404 },
+  { method: "DELETE", path: `/api/deployments/${GROUP}`, workStatus: 404 },
+  { method: "POST", path: `/api/deployments/${GROUP}/hostnames`, body: { domainId: "nope", name: "alias" }, workStatus: 404 },
+  { method: "DELETE", path: `/api/deployments/${GROUP}/hostnames/alias.proxy.a.org`, workStatus: 404 },
+  { method: "PATCH", path: `/api/deployments/${GROUP}/primary`, body: { hostname: "alias.proxy.a.org", expectedUpdatedAt: "x" }, workStatus: 404 },
+  { method: "GET", path: "/api/export" },
+  { method: "POST", path: "/api/import?dryRun=1", body: { version: 1, exportedAt: "2026-11-27T00:00:00.000Z", domains: [], deployments: [] } },
+  { method: "POST", path: "/api/import", body: { version: 1, exportedAt: "2026-11-27T00:00:00.000Z", domains: [], deployments: [] } },
 ];
 
 beforeEach(resetDb);

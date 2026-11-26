@@ -376,3 +376,319 @@ export function buildEnvLines(cloud: string | null, site: string | null): EnvLin
       .join("\n");
   return { vite: lines("VITE_CONVEX_URL"), next: lines("NEXT_PUBLIC_CONVEX_URL"), generic: lines("CONVEX_URL") };
 }
+
+// ---------------------------------------------------------------------------
+// deployment groups, aliases, primary hostname (PRD 4.5, Mode A)
+// ---------------------------------------------------------------------------
+
+/**
+ * One deployment may carry at most this many hostnames (aliases). It keeps every group-wide request
+ * (target change, delete, rollback) inside the free plan's 50 subrequests.
+ */
+export const MAX_ALIASES_PER_DEPLOYMENT = 5;
+
+/** `deployment_group` id as it appears in `/api/deployments/:groupId`. Lenient: any id this admin generated. */
+export const groupIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, { message: "Not a valid deployment id." });
+
+const fullHostnameInput = z.string().trim().toLowerCase().max(MAX_HOSTNAME_LENGTH, { message: "Hostname is longer than 253 characters." });
+
+/** A full hostname used as an alias key in `/api/deployments/:groupId/hostnames/:name`. */
+export const hostnameKeySchema = fullHostnameInput.min(1);
+
+/** `POST /api/deployments/:groupId/hostnames`. `includeSite` defaults to what the deployment already has. */
+export const hostnameAddRequestSchema = z.strictObject({
+  domainId: z.string().min(1).max(64),
+  name: z.string().trim().toLowerCase().max(253, { message: "Name is too long." }),
+  includeSite: z.boolean().optional(),
+});
+export type HostnameAddRequest = z.output<typeof hostnameAddRequestSchema>;
+
+/**
+ * `DELETE /api/deployments/:groupId/hostnames/:name`. `:name` is the full hostname of the alias's CLOUD route.
+ * `newPrimary` (body or query; the query wins) is required when the removed hostname is the primary (E22).
+ */
+export const hostnameRemoveRequestSchema = z.strictObject({ newPrimary: fullHostnameInput.min(1).optional() });
+export type HostnameRemoveRequest = z.output<typeof hostnameRemoveRequestSchema>;
+
+/** `PATCH /api/deployments/:groupId/primary`. `expectedUpdatedAt` is the deployment's `updatedAt` (E14). */
+export const primaryPatchRequestSchema = z.strictObject({
+  hostname: fullHostnameInput.min(1),
+  expectedUpdatedAt: z.string().min(1).max(64),
+});
+export type PrimaryPatchRequest = z.output<typeof primaryPatchRequestSchema>;
+
+/** `PATCH /api/deployments/:groupId` (E23). A target change applies to every route of the group. */
+export const deploymentPatchRequestSchema = z
+  .strictObject({
+    target: z.string().max(512, { message: "Target is too long." }).optional(),
+    projectLabel: projectLabelSchema.nullable().optional(),
+    expectedUpdatedAt: z.string().min(1).max(64),
+    saveAnyway: z.boolean().default(false),
+  })
+  .refine((v) => v.target !== undefined || v.projectLabel !== undefined, {
+    message: "Send at least one of `target` or `projectLabel`.",
+  });
+export type DeploymentPatchRequest = z.output<typeof deploymentPatchRequestSchema>;
+
+const flag = z.enum(["1", "true", "0", "false"]);
+
+/** `PATCH /api/deployments/:groupId?dryRun=1` lists the affected hostnames without changing anything. */
+export const deploymentPatchQuerySchema = z
+  .strictObject({ dryRun: flag.optional() })
+  .transform((q) => ({ dryRun: q.dryRun === "1" || q.dryRun === "true" }));
+
+/** `GET /api/deployments?ech=0` skips the (one per distinct zone) ECH reads. */
+export const deploymentListQuerySchema = z
+  .strictObject({ ech: flag.optional() })
+  .transform((q) => ({ ech: !(q.ech === "0" || q.ech === "false") }));
+
+export interface DeploymentHostnameDto {
+  /** Full hostname of the cloud route. This is the alias key used in URLs and for `primary`. */
+  hostname: string;
+  primary: boolean;
+  domainId: string;
+  domainName: string;
+  /** The worst status of the pair (error, provisioning, pending_dns, pending_cert, disabled, active). */
+  status: RouteStatus;
+  /** ECH of the zone; `null` when it was not read or could not be read. */
+  echOn: boolean | null;
+  cloud: RouteDto;
+  site: RouteDto | null;
+  env: EnvLines;
+}
+
+/**
+ * E25 extension point. Planned: `{ [hostname]: ISO time of the last request }` from the relay's analytics
+ * (needs an Analytics-read token permission, so it is not implemented yet). Always `null` for now.
+ */
+export type LastSeenMap = Record<string, string | null>;
+
+export interface DeploymentDto {
+  /** `deployment_group`. */
+  group: string;
+  projectLabel: string | null;
+  /** Convex deployment name derived from the primary cloud route's target, e.g. `gallant-civet-568`. */
+  deployment: string | null;
+  targets: { cloud: string | null; site: string | null };
+  /** False when a route of the group points at a different deployment than the others. */
+  targetsConsistent: boolean;
+  /** Hostname of the primary alias; `null` only for a group without a cloud route. */
+  primary: string | null;
+  status: RouteStatus;
+  /** Primary first, then oldest first. */
+  hostnames: DeploymentHostnameDto[];
+  /** Routes that belong to no hostname pair (for example a site route whose cloud route was deleted). */
+  unpaired: RouteDto[];
+  createdAt: string;
+  /** Version token for `expectedUpdatedAt`: the newest `updatedAt` of the group's routes (E14). */
+  updatedAt: string;
+  /** E25: not implemented, always `null` (see `LastSeenMap`). */
+  lastSeen: LastSeenMap | null;
+  warnings: ApiWarning[];
+}
+
+export interface DeploymentListResponse {
+  deployments: DeploymentDto[];
+}
+
+export interface DeploymentDetailResponse {
+  deployment: DeploymentDto;
+}
+
+export interface HostnameAddResponse {
+  group: string;
+  hostname: DeploymentHostnameDto;
+  routes: RouteDto[];
+  /** Includes `{ code: "ech_on" }` when the zone's ECH is on (E24). */
+  warnings: ApiWarning[];
+  note: string;
+}
+
+export interface HostnameRemoveResponse {
+  removed: true;
+  group: string;
+  hostname: string;
+  routes: Array<{ id: string; hostname: string; kind: RouteKind }>;
+  /** The primary after the removal. */
+  primary: string | null;
+}
+
+export interface PrimaryPatchResponse {
+  group: string;
+  primary: string;
+  /** False when `hostname` already was the primary (nothing was written). */
+  changed: boolean;
+  updatedAt: string;
+}
+
+export interface DeploymentAffectedRoute {
+  id: string;
+  hostname: string;
+  kind: RouteKind;
+  enabled: boolean;
+  from: string;
+  to: string;
+}
+
+export interface DeploymentPatchResponse {
+  group: string;
+  /** True for `?dryRun=1`: nothing was changed. */
+  dryRun: boolean;
+  affected: DeploymentAffectedRoute[];
+  projectLabel: string | null;
+  updatedAt: string;
+  warnings: ApiWarning[];
+  /** E11 note; `null` for a dry run or when nothing changed. */
+  note: string | null;
+}
+
+export interface DeploymentDeleteRouteResult {
+  id: string;
+  hostname: string;
+  kind: RouteKind;
+  outcome: "deleted" | "error";
+  /** Where a failed delete stopped: `kv`, `custom_domain` or `database`. */
+  stage: string | null;
+  error: { code: string; message: string } | null;
+}
+
+export interface DeploymentDeleteResponse {
+  deleted: true;
+  group: string;
+  routes: DeploymentDeleteRouteResult[];
+}
+
+// ---------------------------------------------------------------------------
+// export / import (PRD 4.2, E17)
+// ---------------------------------------------------------------------------
+
+export const EXPORT_VERSION = 1;
+/** Largest import body, in characters of JSON text. */
+export const IMPORT_MAX_BYTES = 1024 * 1024;
+export const IMPORT_MAX_HOSTNAMES = 200;
+
+export const exportDomainSchema = z.strictObject({
+  name: fullHostnameInput.min(1),
+  mode: z.enum(["cloudflare", "external"]),
+  proxyBase: z.string().max(MAX_HOSTNAME_LENGTH),
+  enabled: z.boolean(),
+});
+
+export const exportHostnameSchema = z.strictObject({
+  hostname: fullHostnameInput.min(1),
+  /** Name of the domain that hosts the hostname (not an id). */
+  domain: fullHostnameInput.min(1),
+  kind: z.enum(["cloud", "site"]),
+  target: z.string().max(512),
+  enabled: z.boolean(),
+});
+
+export const exportDeploymentSchema = z.strictObject({
+  group: groupIdSchema,
+  projectLabel: projectLabelSchema.nullable(),
+  /** Hostname of the primary alias (its cloud route), or `null`. */
+  primary: fullHostnameInput.min(1).nullable(),
+  hostnames: z.array(exportHostnameSchema).min(1).max(IMPORT_MAX_HOSTNAMES),
+});
+
+export const importDocumentSchema = z
+  .strictObject({
+    version: z.literal(EXPORT_VERSION, { message: `Unsupported export version; this server reads version ${EXPORT_VERSION}.` }),
+    exportedAt: z.string().max(64),
+    domains: z.array(exportDomainSchema).max(IMPORT_MAX_HOSTNAMES),
+    deployments: z.array(exportDeploymentSchema).max(IMPORT_MAX_HOSTNAMES),
+  })
+  .refine((doc) => doc.deployments.reduce((n, d) => n + d.hostnames.length, 0) <= IMPORT_MAX_HOSTNAMES, {
+    message: `At most ${IMPORT_MAX_HOSTNAMES} hostnames per import.`,
+    path: ["deployments"],
+  });
+export type ImportDocument = z.output<typeof importDocumentSchema>;
+
+/** `POST /api/import` query string. `cursor` continues a batched apply (see `ImportApplyResponse.nextCursor`). */
+export const importQuerySchema = z
+  .strictObject({
+    dryRun: flag.optional(),
+    cursor: z
+      .string()
+      .regex(/^\d{1,4}$/, { message: "cursor must be a whole number from a previous response." })
+      .transform(Number)
+      .optional(),
+  })
+  .transform((q) => ({ dryRun: q.dryRun === "1" || q.dryRun === "true", cursor: q.cursor ?? 0 }));
+
+export interface ExportDocument {
+  version: typeof EXPORT_VERSION;
+  exportedAt: string;
+  domains: Array<{ name: string; mode: string; proxyBase: string; enabled: boolean }>;
+  deployments: Array<{
+    group: string;
+    projectLabel: string | null;
+    primary: string | null;
+    hostnames: Array<{ hostname: string; domain: string; kind: RouteKind; target: string; enabled: boolean }>;
+  }>;
+}
+
+export type ImportAction = "create" | "update" | "unchanged" | "conflict";
+
+export interface ImportItem {
+  /** Position in the normalised document (cloud route, then its site route; deployments in order). */
+  index: number;
+  hostname: string;
+  kind: RouteKind;
+  domain: string;
+  group: string;
+  action: ImportAction;
+  /** Conflict code (E17) such as `hostname_taken`, `domain_missing`, `dns_record_exists`, `invalid_target`. */
+  code: string | null;
+  message: string | null;
+  /** For updates: `target`, `enabled`, `projectLabel`, `primary`. */
+  changes: string[];
+  /** For creates: false when the read-only DNS check was not run for this item (over the per-request cap). */
+  dnsChecked: boolean;
+}
+
+export interface ImportPlan {
+  creates: ImportItem[];
+  updates: ImportItem[];
+  unchanged: ImportItem[];
+  conflicts: ImportItem[];
+}
+
+export interface ImportDryRunResponse {
+  dryRun: true;
+  plan: ImportPlan;
+  /** Items from here on were classified without the Cloudflare checks (zone, DNS); pass it as `cursor` to check the next batch. */
+  checkedThrough: number;
+  nextCursor: number | null;
+  total: number;
+  warnings: ApiWarning[];
+}
+
+export type ImportResultStatus = "created" | "updated" | "unchanged" | "skipped" | "failed";
+
+export interface ImportResult {
+  index: number;
+  hostname: string;
+  kind: RouteKind;
+  status: ImportResultStatus;
+  code: string | null;
+  message: string | null;
+}
+
+export interface ImportRemaining {
+  index: number;
+  hostname: string;
+  kind: RouteKind;
+}
+
+export interface ImportApplyResponse {
+  dryRun: false;
+  results: ImportResult[];
+  /** Items not processed because of the per-request budget. Send the same document again with `cursor=nextCursor`. */
+  remaining: ImportRemaining[];
+  nextCursor: number | null;
+  total: number;
+  counts: Record<ImportResultStatus, number>;
+  warnings: ApiWarning[];
+  note: string | null;
+}

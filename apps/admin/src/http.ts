@@ -5,20 +5,34 @@ import type { AppEnv } from "./env.js";
 
 const MAX_BODY_BYTES = 16 * 1024;
 
-/** Read, size-limit, JSON-parse and Zod-validate the request body. */
-export async function readJson<T>(c: Context<AppEnv>, schema: ZodType<T>): Promise<T> {
+/** Read the body as text, refusing anything over `maxBytes` (declared length first, then actual length). */
+async function readBodyText(c: Context<AppEnv>, maxBytes: number): Promise<string> {
   const declared = Number(c.req.header("content-length") ?? "0");
-  const text = declared > MAX_BODY_BYTES ? null : await c.req.text();
-  if (text === null || text.length > MAX_BODY_BYTES) {
-    throw new ApiError(413, "payload_too_large", "Request body is too large.", "Send a body under 16 KB.");
+  const text = declared > maxBytes ? null : await c.req.text();
+  if (text === null || text.length > maxBytes) {
+    const limit = maxBytes >= 1024 * 1024 ? `${maxBytes / (1024 * 1024)} MB` : `${maxBytes / 1024} KB`;
+    throw new ApiError(413, "payload_too_large", "Request body is too large.", `Send a body under ${limit}.`);
   }
-  let json: unknown;
+  return text;
+}
+
+function parseJson(text: string): unknown {
   try {
-    json = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     throw new ApiError(400, "invalid_json", "Request body is not valid JSON.", "Send a JSON object.");
   }
-  return validate(schema, json, "Fix the request body and retry.");
+}
+
+/** Read, size-limit, JSON-parse and Zod-validate the request body. */
+export async function readJson<T>(c: Context<AppEnv>, schema: ZodType<T>, maxBytes = MAX_BODY_BYTES): Promise<T> {
+  return validate(schema, parseJson(await readBodyText(c, maxBytes)), "Fix the request body and retry.");
+}
+
+/** Like `readJson`, but an empty body counts as `{}` (for DELETE requests whose body is optional). */
+export async function readOptionalJson<T>(c: Context<AppEnv>, schema: ZodType<T>): Promise<T> {
+  const text = await readBodyText(c, MAX_BODY_BYTES);
+  return validate(schema, text.trim() === "" ? {} : parseJson(text), "Fix the request body and retry.");
 }
 
 /** Zod-validate any value; the first issue becomes the 400 `invalid_request` message. */

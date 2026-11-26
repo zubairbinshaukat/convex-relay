@@ -185,6 +185,164 @@ pair uses 19 (about 26 when it rolls back), check about 7, delete about 7, patch
 because everything is waiting on I/O (the 10 ms limit matters for the PBKDF2 login, not here). Creating a pair
 writes 2 KV keys and deleting one deletes 1; the free plan allows 1 000 KV writes and 1 000 deletes per day.
 
+### Deployments, aliases and the primary hostname (Mode A, M2 step 2c)
+
+A **deployment** is a `deployment_group`: one or more **hostnames** (aliases), each a pair of a cloud route and,
+optionally, a site route (PRD 4.5.1). The site route of `quiz.proxy.rulebox.org` is recognised by the naming
+scheme (`quiz-site.proxy.rulebox.org`). Aliases can live on any enabled Cloudflare-mode domain. One deployment
+has at most **5 hostnames** (`too_many_hostnames`): it keeps every group-wide request below the free plan's 50
+subrequests (measured numbers below). All endpoints need a session; writes need the `Origin` + JSON rules.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/api/deployments` | `ech=0` skips the ECH reads | `{ deployments: [Deployment] }` (newest first) |
+| GET | `/api/deployments/:groupId` | `ech=0` | `{ deployment: Deployment }` |
+| POST | `/api/deployments/:groupId/hostnames` | `{ domainId, name, includeSite? }` | 201 `{ group, hostname: Hostname, routes: [Route], warnings, note }` |
+| DELETE | `/api/deployments/:groupId/hostnames/:name` | `newPrimary` in the JSON body or the query string (query wins) | `{ removed, group, hostname, routes: [{ id, hostname, kind }], primary }` |
+| PATCH | `/api/deployments/:groupId/primary` | `{ hostname, expectedUpdatedAt }` | `{ group, primary, changed, updatedAt }` |
+| PATCH | `/api/deployments/:groupId` | `{ target?, projectLabel?, expectedUpdatedAt, saveAnyway? }`, `?dryRun=1` | `{ group, dryRun, affected: [{ id, hostname, kind, enabled, from, to }], projectLabel, updatedAt, warnings, note }` |
+| DELETE | `/api/deployments/:groupId` | | `{ deleted: true, group, routes: [{ id, hostname, kind, outcome, stage, error }] }`; 502 `deployment_delete_incomplete` if any route failed |
+| GET | `/api/export` | | the export document (below) |
+| POST | `/api/import` | the export document; `?dryRun=1`, `?cursor=N` | plan (dry run) or per-item results (apply) |
+
+`Deployment` = `{ group, projectLabel, deployment, targets: { cloud, site }, targetsConsistent, primary, status,
+hostnames: [Hostname], unpaired: [Route], createdAt, updatedAt, lastSeen, warnings }`. `Hostname` = `{ hostname,
+primary, domainId, domainName, status, echOn, cloud: Route, site: Route | null, env: { vite, next, generic } }`:
+`hostname` is the **cloud** route's full hostname and is the alias key used in URLs; `status` is the worst of the
+pair (`error`, `provisioning`, `pending_dns`, `pending_cert`, `disabled`, `active`); `env` comes from `buildEnvLines`.
+Hostnames are listed primary first, then oldest first. `unpaired` holds routes that belong to no pair (for example
+a site route whose cloud route was deleted with `DELETE /api/routes/:id`). `updatedAt` is the deployment's
+version token for `expectedUpdatedAt` (E14): the newest `updated_at` of its routes. The types and Zod schemas are
+in `packages/shared/src/api.ts`.
+
+**ECH.** `echOn` and the `ech_on` warnings come from at most one live read per distinct zone per request (capped
+at 10 zones; the rest and failed reads are `null`), never per hostname. There is no stored ECH state to reuse
+(`POST /api/routes/:id/check` reports it but does not persist it); `ech=0` skips the reads.
+
+**The primary hostname.** Stored as `routes.is_primary` (migration `0004_primary_hostname.sql`), see "Migration"
+below. `POST /api/deployments` makes the new cloud route the primary; aliases are added as non-primary.
+`PATCH .../primary` moves the flag in one D1 batch that is guarded by the deployment's version, so two requests
+with the same `expectedUpdatedAt` cannot both win (409 `conflict`, E14). Asking for the current primary is a
+200 with `changed: false` and no write. Deleting a primary route with `DELETE /api/routes/:id` (the older, per-route endpoint) is still allowed; a database trigger then promotes the deployment's oldest remaining cloud route, so there is always one primary while a cloud route exists.
+
+**Add a hostname.** Same pipeline and rollback as `POST /api/deployments` (it is the same code, `provision.ts`):
+E1/E4 `invalid_name` / `hostname_too_long`, domain checks, E2 `hostname_taken`, E16 `domain_missing`, E3
+`dns_record_exists`, then insert, attach, KV put, status per route, with the full rollback (E7). It reuses the
+deployment's current targets (taken from its primary cloud route) and is not probed again; `includeSite` defaults
+to whether the primary hostname has a site route. E24: an alias on a zone whose ECH is on is allowed and the
+response carries `{ code: "ech_on", message }` (the message names `POST /api/zones/:zoneId/ech-off`). E11: the
+response `note` is the propagation text. A failure leaves nothing behind (same table as create below); the
+original deployment is never touched.
+
+**Remove a hostname** (`:name` = full cloud hostname). E21: the last hostname answers 409 `last_hostname`, hint:
+delete the deployment. E22: removing the primary needs `newPrimary` (a remaining cloud hostname), else 409
+`primary_required` with `details.candidates`; a wrong one is 400 `invalid_primary` (also with `candidates`);
+`newPrimary` for a non-primary alias is ignored. Order: both routes are detached first (KV key, Custom Domain;
+idempotent). Only when both are gone, ONE D1 batch moves the primary flag and deletes both rows, so the primary can
+never point at a removed hostname. If a detach fails, nothing is deleted from D1: the failed route is marked
+`error` with the stage, the other route of the pair `error` ("detached, waiting"), the primary is unchanged, and the
+answer is the mapped error with `details.routes` and `details.stage`. Send the same DELETE again (with
+`newPrimary` again) to resume. If the final batch fails, both rows are kept as `error` the same way.
+
+**Change the target of the whole deployment (E23).** `PATCH /api/deployments/:groupId` with `target` (a name or
+either URL; the new name is validated once and both `.convex.cloud` / `.convex.site` origins are derived from it)
+applies to every route of the deployment, including disabled ones (they get no KV key). `projectLabel` (`null` or
+`""` clears it) is written to every route as well. `?dryRun=1` returns the `affected` list with `from`/`to` URLs and
+writes nothing; a failing probe is only a warning there. Real runs probe the changed origins (E6, once per origin) and
+answer 422 `target_unreachable` unless `saveAnyway: true`. Sequence and rollback: one D1 batch updates all rows (each
+conditional on its own `updated_at`, so a concurrent edit loses and the applied rows are put back), then a KV put per
+enabled route. If a KV put fails, every key already written (and the one that failed) is put back to the old target
+and the rows are restored in one batch; the answer is 502 `kv_write_failed` and the deployment is as before. If a
+restore step also fails, the affected routes are marked `error` with a detail, as in `PATCH /api/routes/:id`.
+
+**Delete the deployment.** Every route is deleted with the resumable delete of `DELETE /api/routes/:id` (one
+implementation, `delete.ts`), one after the other, without stopping at the first failure. All gone: 200 with an
+`outcome: "deleted"` entry per route. Otherwise **502 `deployment_delete_incomplete`** (chosen over a 207 so that
+clients keep one error shape): `error.details = { group, routes: [{ id, hostname, kind, outcome, stage, error }] }`;
+each failed route stays with status `error` and its stage (`kv`, `custom_domain`, `database`). Send the same DELETE
+again: routes that are gone are no longer part of the deployment, the rest resume.
+
+**E25, last seen: planned, not implemented.** `Deployment.lastSeen` is always `null`. It will become
+`{ [hostname]: ISO time of the last request }` from the relay's analytics, which needs a different token permission
+(Account > Account Analytics > Read); the extension point is the `lastSeen` field in `toDeploymentDto`
+(`src/deployments/group-model.ts`) and the `LastSeenMap` type.
+
+**Audit.** `deployment.create`, `deployment.hostname_add`, `deployment.hostname_remove`, `deployment.primary`,
+`deployment.update` (also for a group-wide failure or rollback) and `deployment.delete`, each with `result` ok or
+error and the actor; rejected requests (E1, E2, E3, E21, E22, stale versions, ...) are audited as `error` with
+`rejected: <code>`. `transfer.export` and `transfer.import` are single entries with counts. Dry runs are not audited.
+
+#### Export and import (PRD 4.2, E17)
+
+`GET /api/export` returns `{ version: 1, exportedAt, domains: [{ name, mode, proxyBase, enabled }], deployments:
+[{ group, projectLabel, primary, hostnames: [{ hostname, domain, kind, target, enabled }] }] }`, with a
+`Content-Disposition: attachment` header. No secrets, no Cloudflare ids, no route ids; `group` is kept so an import
+can tell "the same deployment" from "another deployment that uses this hostname". Hostnames are listed cloud
+route first, then that hostname's site route. Routes still `provisioning` are left out.
+
+`POST /api/import` takes that document. The body may be up to **1 MB** (413 `payload_too_large`), the document is
+validated strictly with Zod (unknown version or unknown field: 400 `invalid_request`), and it may hold at most
+**200 hostnames** in total. Domains are matched **by name** against the panel's own domains; the import never
+creates a domain or touches `domains` (a missing one is a conflict). Items are processed in document order, a
+cloud route immediately followed by its site route.
+
+- **`?dryRun=1`** returns `{ dryRun: true, plan: { creates, updates, unchanged, conflicts }, checkedThrough,
+  nextCursor, total, warnings }`; every item has `{ index, hostname, kind, domain, group, action, code, message,
+  changes, dnsChecked }`. Conflicts (E17) carry a `code` and a message: `hostname_taken` (used by another
+  deployment), `dns_record_exists` (read-only check), `domain_missing`, `domain_disabled`, `domain_unsupported_mode`,
+  `domain_misconfigured`, `hostname_outside_domain`, `invalid_hostname`, `invalid_target` / `target_kind_mismatch`,
+  `kind_mismatch`, `domain_mismatch`, `duplicate_in_document`, `too_many_hostnames`, `route_busy` and
+  `paired_route_conflict` (a site route is not created alone when its cloud route is a conflict). Updates list
+  `changes` from `target`, `enabled`, `projectLabel`, `primary`. A dry run writes nothing and only reads
+  Cloudflare: one zone read per zone and one DNS read per hostname to be created, for at most **30** creates per
+  request (`dnsChecked: false` beyond that; `nextCursor` says where to continue with `?dryRun=1&cursor=N`). A failed
+  Cloudflare read is a warning (`cloudflare_check_failed`), not a conflict; the create pipeline still refuses a clash.
+- **Without `dryRun`** it applies the plan with the normal pipelines: creates through `provisionRoutes` (a pair
+  together, so a failure rolls both back, E7), updates through the code of `PATCH /api/routes/:id` (D1 first, KV, exact
+  revert on failure), primaries through the same guarded batch as `PATCH .../primary`. Conflicts are **skipped**;
+  one failing item never fails the request: the answer is always 200 with `results: [{ index, hostname, kind,
+  status, code, message }]` where `status` is `created`, `updated`, `unchanged`, `skipped` (a conflict, with the
+  same code and message as the dry run) or `failed` (the pipeline refused it and rolled it back), plus `counts`.
+  Hostnames that already exist unchanged are no-ops, so re-sending a document is safe.
+- **Batching.** A free-plan request may make 50 subrequests. A pair costs 19 through the add-hostname endpoint; an
+  apply call that creates two pairs measured **31** (and 31 when both fail and are rolled back), so one call
+  works through at most **two alias pairs (4 created routes)**, or fewer creates together with edits (estimate: 9
+  per created route, 5 per edited route, 1 per primary move and per new zone, budget 40;
+  `IMPORT_UNIT_BUDGET` in `src/transfer.ts`). Anything beyond is returned in `remaining` and `nextCursor`
+  (the `index` of the first unprocessed item, always a pair boundary). Call again with the **same document** and
+  `?cursor=<nextCursor>` until `nextCursor` is `null`; the cursor also means a failing item is not retried forever.
+  Units that cost nothing (unchanged, conflicts) are processed without using the budget.
+- The primary of a deployment: the document's `primary` when it exists after the call, else the oldest cloud route
+  if the deployment has none. A `primary` that is not a cloud hostname of its deployment is ignored with a warning
+  (`unknown_primary`).
+- Audit: one `transfer.import` entry per apply call with the counts (`result: error` if any item failed), one
+  `transfer.export` entry per export; the per-route create/edit entries are not written during an import.
+
+#### Migration `0004_primary_hostname.sql`
+
+Design: **a flag on the route row, not a groups table.** `ALTER TABLE routes ADD COLUMN is_primary INTEGER NOT NULL
+DEFAULT 0 CHECK (is_primary IN (0, 1) AND (is_primary = 0 OR kind = 'cloud'))`, a partial unique index
+`idx_routes_one_primary ON routes (deployment_group) WHERE is_primary = 1`, and a trigger that promotes the oldest
+cloud route of a group when its primary row is deleted. Why: the database itself enforces "at most one primary per
+group" (the index) and "only a cloud route" (the CHECK); the flag lives on the row, so it cannot point at a removed
+hostname; "never zero while a cloud route remains" holds even for `DELETE /api/routes/:id` on a primary, so the
+older endpoints keep working unchanged; and no second table has to be kept in sync with `routes`. Existing groups
+are backfilled in the same migration: the oldest cloud route of every group becomes its primary (ties: lowest
+hostname). A group with only site routes has no primary (and needs none). 0001-0003 are untouched. Apply with the
+usual `wrangler d1 migrations apply` (remote: see "Deploy by hand", step 4; nothing here runs it for you). The test
+`test/migration.test.ts` takes the test database back to the 0003 shape, inserts routes the way step 2a/2b wrote
+them, applies the real 0004 SQL and checks the backfill and the constraints.
+
+#### Free-plan numbers (measured by the tests with D1, KV and fetch all counted)
+
+| Request | Subrequests |
+|---|---|
+| Add a hostname (cloud + site) | 19 (rolled back after the second route fails: 20) |
+| Remove a hostname, with a primary move | 9 |
+| Change the target of a full deployment (5 hostnames, 10 routes) | 16 (the last KV put fails and 10 keys are put back: 27) |
+| Delete a full deployment (10 routes) | 33 |
+| Import apply, two alias pairs | 31 (both fail and roll back: 31) |
+| Import dry run | session + 2 reads + 1 per zone + 1 per create checked (at most 30) |
 Every other `/api` path needs a valid session cookie (`__Host-session`) and answers 401 otherwise.
 
 Every POST/PUT/PATCH/DELETE must send `Content-Type: application/json` and an `Origin` header equal

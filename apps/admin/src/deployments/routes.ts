@@ -1,4 +1,3 @@
-import { CfApiError, type CfClient } from "@convex-relay/cf-client";
 import {
   PROPAGATION_NOTE,
   buildEnvLines,
@@ -15,14 +14,15 @@ import {
 } from "@convex-relay/shared";
 import { Hono, type Context } from "hono";
 import { auditBestEffort } from "../audit.js";
-import { cf, toApiError } from "../cloudflare.js";
+import { cf } from "../cloudflare.js";
 import type { AppEnv } from "../env.js";
 import { ApiError } from "../errors.js";
 import { readJson, readQuery, validate } from "../http.js";
 import { nextTimestamp } from "../time.js";
 import { runRouteCheck } from "./check.js";
 import { deleteRouteKv, kvWriteFailed, putRouteKv } from "./kv.js";
-import { dbError, errorLabel, kindOf, loadGroup, loadRoute, routeNotFound, ROUTE_SELECT, staleRoute, toDto, type RouteRow } from "./model.js";
+import { deleteRouteResumable } from "./delete.js";
+import { dbError, kindOf, loadGroup, loadRoute, routeNotFound, ROUTE_SELECT, staleRoute, toDto, type RouteRow } from "./model.js";
 
 export const routeRoutes = new Hono<AppEnv>();
 
@@ -79,7 +79,7 @@ routeRoutes.get("/:id", async (c) => {
 // ---------------------------------------------------------------------------
 
 /** A pasted URL fixes the kind; a bare name takes the kind of the route being edited. */
-function resolveRouteTarget(input: string, kind: RouteKind): string {
+export function resolveRouteTarget(input: string, kind: RouteKind): string {
   const value = input.trim().toLowerCase();
   const deployment = parseDeploymentInput(value);
   if (deployment === null) {
@@ -127,12 +127,28 @@ const statusBeforeDisable = (detail: string | null): "active" | "pending_cert" =
 routeRoutes.patch("/:id", async (c) => {
   const id = routeIdParam(c);
   const body = await readJson(c, routePatchRequestSchema);
-  const session = c.get("session");
-  const db = c.env.DB;
 
-  const row = await loadRoute(db, id);
+  const row = await loadRoute(c.env.DB, id);
   if (!row) throw routeNotFound();
   if (body.expectedUpdatedAt !== row.updated_at) throw staleRoute();
+  return c.json(await patchRoute(c, row, body));
+});
+
+/**
+ * Apply an edit to one route: D1 first (conditional on `updated_at`, E14), then KV, reverting D1 if KV
+ * fails. Shared by `PATCH /api/routes/:id` and the import (which passes `audit: false` and writes one
+ * summary entry instead). The caller has already checked `expectedUpdatedAt`.
+ */
+export async function patchRoute(
+  c: Context<AppEnv>,
+  row: RouteRow,
+  body: { target?: string | undefined; projectLabel?: string | null | undefined; enabled?: boolean | undefined },
+  options: { audit?: boolean } = {},
+): Promise<RoutePatchResponse> {
+  const id = row.id;
+  const session = c.get("session");
+  const db = c.env.DB;
+  const auditOn = options.audit !== false;
   if (row.status === "provisioning") {
     throw new ApiError(409, "route_busy", "This route is still being created.", "Wait for it to finish, or delete it if it is stuck.");
   }
@@ -191,7 +207,7 @@ routeRoutes.patch("/:id", async (c) => {
           .run()
           .catch(() => console.error("patch_mark_error_failed"));
       }
-      await auditBestEffort(db, {
+      if (auditOn) await auditBestEffort(db, {
         actor: session.username,
         action: "route.update",
         subject: row.hostname,
@@ -202,7 +218,7 @@ routeRoutes.patch("/:id", async (c) => {
     }
   }
 
-  await auditBestEffort(db, {
+  if (auditOn) await auditBestEffort(db, {
     actor: session.username,
     action: "route.update",
     subject: row.hostname,
@@ -210,19 +226,12 @@ routeRoutes.patch("/:id", async (c) => {
     detail: `fields=${changed.join(",") || "none"}${changed.includes("target") ? ` target=${target}` : ""}${changed.includes("enabled") ? ` enabled=${enabled}` : ""}`,
   });
   const updated = (await loadRoute(db, id)) ?? row;
-  const response: RoutePatchResponse = { route: toDto(updated), note: PROPAGATION_NOTE };
-  return c.json(response);
-});
+  return { route: toDto(updated), note: PROPAGATION_NOTE };
+}
 
 // ---------------------------------------------------------------------------
 // DELETE /api/routes/:id
 // ---------------------------------------------------------------------------
-
-/** A row created before its Custom Domain id was stored: find the attachment by hostname (must be on our relay Worker). */
-async function findDomainId(client: CfClient, row: RouteRow, service: string): Promise<string | null> {
-  const domains = await client.listWorkersDomains();
-  return domains.find((d) => d.hostname === row.hostname && d.service === service)?.id ?? null;
-}
 
 /**
  * Order: KV key (stops serving), detach the Custom Domain, delete the D1 row. Stops at the first
@@ -236,37 +245,9 @@ routeRoutes.delete("/:id", async (c) => {
   if (!row) throw routeNotFound();
   const client = cf(c);
 
-  let stage: "kv" | "custom_domain" | "database" = "kv";
-  try {
-    try {
-      await deleteRouteKv(c.env.RELAY_ROUTES, row.hostname);
-    } catch {
-      throw kvWriteFailed("The route was kept with status error. Send DELETE again to resume.");
-    }
-
-    stage = "custom_domain";
-    try {
-      const cfId = row.cf_resource_id ?? (await findDomainId(client, row, c.env.RELAY_WORKER_NAME));
-      if (cfId !== null) await client.deleteWorkersDomain(cfId);
-    } catch (error) {
-      // 404 means it is already gone, which is what we want.
-      if (!(error instanceof CfApiError && error.code === "not_found")) throw toApiError(error);
-    }
-
-    stage = "database";
-    try {
-      await db.prepare("DELETE FROM routes WHERE id = ?1").bind(id).run();
-    } catch {
-      throw dbError();
-    }
-  } catch (error) {
-    const failure = error instanceof ApiError ? error : new ApiError(500, "internal_error", "Something went wrong.", "Try again; check the Worker logs if it persists.");
-    const detail = `Delete incomplete at ${stage}: ${errorLabel(failure)}. Send DELETE /api/routes/${id} again to resume.`;
-    await db
-      .prepare("UPDATE routes SET status = 'error', status_detail = ?2, updated_at = ?3 WHERE id = ?1")
-      .bind(id, detail, new Date().toISOString())
-      .run()
-      .catch(() => console.error("delete_mark_error_failed"));
+  const outcome = await deleteRouteResumable({ db, kv: c.env.RELAY_ROUTES, client, service: c.env.RELAY_WORKER_NAME }, row);
+  if (!outcome.ok) {
+    const { failure, stage, detail } = outcome;
     await auditBestEffort(db, { actor: session.username, action: "route.delete", subject: row.hostname, result: "error", detail });
     throw new ApiError(failure.status, failure.code, failure.message, `${failure.hint} The route is kept; send DELETE again to resume.`, failure.headers, {
       ...failure.details,
@@ -278,7 +259,6 @@ routeRoutes.delete("/:id", async (c) => {
   const response: RouteDeleteResponse = { deleted: true, id, hostname: row.hostname };
   return c.json(response);
 });
-
 // ---------------------------------------------------------------------------
 // POST /api/routes/:id/check
 // ---------------------------------------------------------------------------

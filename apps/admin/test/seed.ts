@@ -34,14 +34,17 @@ export interface SeedRoute {
   cfResourceId?: string | null;
   label?: string | null;
   createdAt?: string;
+  /** Default: a cloud route is the primary of its group unless the group already has one. */
+  primary?: boolean;
 }
 
 /** Insert a route row directly (no Cloudflare, no KV). */
 export async function insertRoute(r: SeedRoute): Promise<void> {
   const at = r.createdAt ?? "2026-01-02T00:00:00.000Z";
   await env.DB.prepare(
-    `INSERT INTO routes (id, domain_id, deployment_group, project_label, hostname, kind, target_url, enabled, cf_resource_type, cf_resource_id, status, status_detail, last_checked_at, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'workers_domain', ?9, ?10, ?11, NULL, ?12, ?12)`,
+    `INSERT INTO routes (id, domain_id, deployment_group, project_label, hostname, kind, target_url, enabled, cf_resource_type, cf_resource_id, status, status_detail, last_checked_at, is_primary, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'workers_domain', ?9, ?10, ?11, NULL,
+       CASE WHEN ?13 IS NOT NULL THEN ?13 WHEN ?6 = 'cloud' AND NOT EXISTS (SELECT 1 FROM routes WHERE deployment_group = ?3 AND is_primary = 1) THEN 1 ELSE 0 END, ?12, ?12)`,
   )
     .bind(
       r.id,
@@ -56,6 +59,7 @@ export async function insertRoute(r: SeedRoute): Promise<void> {
       r.status ?? "pending_cert",
       r.statusDetail ?? null,
       at,
+      r.primary === undefined ? null : r.primary ? 1 : 0,
     )
     .run();
 }
