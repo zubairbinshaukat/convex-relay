@@ -1,10 +1,10 @@
 import { Check, Loader2, Minus, X } from "lucide-react";
-import type { CheckItem } from "../../api/types";
+import type { CheckView } from "../../api/types";
 import { timeAgo } from "../../lib/time";
 import { S } from "../../strings";
 import { cn } from "../../ui/cn";
 
-const BUBBLE: Record<CheckItem["state"], string> = {
+const BUBBLE: Record<CheckView["state"], string> = {
   ok: "bg-ok text-canvas",
   pending: "bg-info-bg text-info ring-2 ring-info/40",
   failed: "bg-bad text-canvas",
@@ -15,7 +15,7 @@ const BUBBLE: Record<CheckItem["state"], string> = {
  * The checklist from PRD F2 step 4 / F3, drawn as a timeline: one stop per thing that has to be true for the
  * address to work. The state is spelled out in words next to an icon, so colour is never the only signal.
  */
-export function HealthChecklist({ checks, now = Date.now(), label }: { checks: CheckItem[]; now?: number; label: string }) {
+export function HealthChecklist({ checks, now = Date.now(), label }: { checks: CheckView[]; now?: number; label: string }) {
   return (
     <ol aria-label={label} className="relative">
       {checks.map((c, i) => {

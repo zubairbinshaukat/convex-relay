@@ -66,7 +66,7 @@ describe("route detail (F3)", () => {
     await user.click(within(confirm).getByRole("button", { name: "Change it for all" }));
     await waitFor(() => {
       const group = server.state.routes.filter((r) => r.deploymentGroup === "grp-shop");
-      expect(group.every((r) => r.targetUrl.includes("brave-fox-042"))).toBe(true);
+      expect(group.every((r) => r.target.includes("brave-fox-042"))).toBe(true);
     });
   });
 

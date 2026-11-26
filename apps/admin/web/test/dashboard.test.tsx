@@ -124,13 +124,23 @@ describe("settings (F6)", () => {
     const { user, server } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#settings";
-    const file = new File([JSON.stringify({ version: 1, routes: [{ hostname: "new.proxy.example.com", target: "https://happy-animal-123.convex.cloud" }, { hostname: "bad name", target: "https://x.convex.cloud" }] })], "x.json", { type: "application/json" });
+    const doc = {
+      version: 1,
+      exportedAt: "2026-11-27T10:00:00.000Z",
+      domains: [{ name: "example.com", mode: "cloudflare", proxyBase: "proxy.example.com", enabled: true }],
+      deployments: [
+        { group: "grp-new", projectLabel: null, primary: "new.proxy.example.com", hostnames: [{ hostname: "new.proxy.example.com", domain: "example.com", kind: "cloud", target: "https://happy-animal-123.convex.cloud", enabled: true }] },
+        { group: "grp-lost", projectLabel: null, primary: "lost.proxy.nowhere.org", hostnames: [{ hostname: "lost.proxy.nowhere.org", domain: "nowhere.org", kind: "cloud", target: "https://x.convex.cloud", enabled: true }] },
+      ],
+    };
+    const file = new File([JSON.stringify(doc)], "x.json", { type: "application/json" });
     await user.upload(await screen.findByLabelText("Import a file"), file);
     expect(await screen.findByText("1 to create · 0 to update · 1 skipped")).toBeInTheDocument();
     expect(screen.getByText("These will be skipped")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Apply import" }));
-    expect(await screen.findAllByText(/Import applied/)).not.toHaveLength(0);
-    expect(server.state.audit[0]!.action).toBe("import.apply");
+    expect(await screen.findByText("1 created · 0 updated · 0 already up to date · 1 skipped · 0 failed")).toBeInTheDocument();
+    expect(server.state.routes.some((r) => r.hostname === "new.proxy.example.com")).toBe(true);
+    expect(server.state.audit[0]!.action).toBe("transfer.import");
   });
 
   it("switches theme", async () => {

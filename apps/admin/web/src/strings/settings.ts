@@ -70,7 +70,16 @@ export const settings = {
     conflictsTitle: "These will be skipped",
     nothing: "Nothing to import; everything in the file already matches.",
     apply: "Apply import",
-    applied: "Import applied",
+    applied: "Import finished",
+    partialCheck: (checked: number, total: number) =>
+      `Only the first ${checked} of ${total} addresses were checked against Cloudflare for this preview. The rest are checked when you apply.`,
+    progress: (done: number, total: number) => `Working… ${done} of ${total} addresses done`,
+    stoppedTitle: "The import stopped part-way",
+    stoppedBody: "Choose the same file again and apply it again: what is already done is skipped, so nothing is created twice.",
+    resultTitle: "Import result",
+    resultCounts: (c: { created: number; updated: number; unchanged: number; skipped: number; failed: number }) =>
+      `${c.created} created · ${c.updated} updated · ${c.unchanged} already up to date · ${c.skipped} skipped · ${c.failed} failed`,
+    problemsTitle: "These were not imported",
     cancel: "Discard preview",
     unavailableTitle: "Export and import are not available in this version yet",
   },

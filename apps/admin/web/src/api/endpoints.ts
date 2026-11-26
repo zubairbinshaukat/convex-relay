@@ -1,107 +1,144 @@
+import {
+  auditListResponseSchema,
+  authStatusSchema,
+  deploymentCreateResponseSchema,
+  deploymentDetailResponseSchema,
+  deploymentListResponseSchema,
+  deploymentPatchResponseSchema,
+  echOffResponseSchema,
+  exportDocumentSchema,
+  healthResponseSchema,
+  hostnameAddResponseSchema,
+  importResponseSchema,
+  loginResponseSchema,
+  meResponseSchema,
+  okResponseSchema,
+  primaryPatchResponseSchema,
+  probeResponseSchema,
+  routeCheckResponseSchema,
+  routePatchResponseSchema,
+  setupFinishResponseSchema,
+  setupStartResponseSchema,
+  zoneListResponseSchema,
+  zonePatchResponseSchema,
+} from "@convex-relay/shared";
 import { request } from "./client";
 import {
-  auditListSchema,
-  authStatusSchema,
-  deleteResponseSchema,
-  deploymentCreateResponseSchema,
-  echOffSchema,
-  exportSchema,
+  deploymentDeleteWireSchema,
   externalDomainCreateSchema,
   externalDomainListSchema,
-  healthSchema,
-  importPreviewSchema,
-  loginResponseSchema,
-  meSchema,
-  okSchema,
-  probeSchema,
-  routeDetailSchema,
-  routeListSchema,
-  routePatchResponseSchema,
-  setupFinishSchema,
-  setupStartSchema,
-  zoneListSchema,
-  zonePatchSchema,
+  hostnameRemoveWireSchema,
+  routeDetailWireSchema,
   type DeploymentCreateRequest,
-  type RoutePatchRequest,
 } from "./types";
 
-/** Every endpoint the dashboard calls, typed and Zod-parsed. Nothing else in the app uses `fetch`. */
+/** Every endpoint the dashboard calls, typed and Zod-parsed with the schemas of `@convex-relay/shared`. Nothing else in the app uses `fetch`. */
 export const api = {
   auth: {
     status: (signal?: AbortSignal) => request("/api/auth/status", { schema: authStatusSchema, signal }),
     setupStart: (body: { setupToken: string; username: string; password: string }) =>
-      request("/api/auth/setup/start", { method: "POST", body, schema: setupStartSchema }),
+      request("/api/auth/setup/start", { method: "POST", body, schema: setupStartResponseSchema }),
     setupFinish: (body: { setupToken: string; ticket: string; code: string }) =>
-      request("/api/auth/setup/finish", { method: "POST", body, schema: setupFinishSchema }),
+      request("/api/auth/setup/finish", { method: "POST", body, schema: setupFinishResponseSchema }),
     login: (body: { username: string; password: string; code?: string; recoveryCode?: string }) =>
       request("/api/auth/login", { method: "POST", body, schema: loginResponseSchema }),
-    logout: () => request("/api/auth/logout", { method: "POST", schema: okSchema }),
-    logoutAll: () => request("/api/auth/logout-all", { method: "POST", schema: okSchema }),
+    logout: () => request("/api/auth/logout", { method: "POST", schema: okResponseSchema }),
+    logoutAll: () => request("/api/auth/logout-all", { method: "POST", schema: okResponseSchema }),
   },
-  me: (signal?: AbortSignal) => request("/api/me", { schema: meSchema, signal }),
-  health: (signal?: AbortSignal) => request("/api/health", { schema: healthSchema, signal }),
+  me: (signal?: AbortSignal) => request("/api/me", { schema: meResponseSchema, signal }),
+  health: (signal?: AbortSignal) => request("/api/health", { schema: healthResponseSchema, signal }),
 
   zones: {
-    list: (signal?: AbortSignal) => request("/api/zones", { schema: zoneListSchema, signal }),
+    list: (signal?: AbortSignal) => request("/api/zones", { schema: zoneListResponseSchema, signal }),
     patch: (zoneId: string, body: { enabled?: boolean; proxyBase?: string; expectedUpdatedAt?: string | null }) =>
-      request(`/api/zones/${encodeURIComponent(zoneId)}`, { method: "PATCH", body, schema: zonePatchSchema }),
+      request(`/api/zones/${encodeURIComponent(zoneId)}`, { method: "PATCH", body, schema: zonePatchResponseSchema }),
     echOff: (zoneId: string) =>
-      request(`/api/zones/${encodeURIComponent(zoneId)}/ech-off`, { method: "POST", schema: echOffSchema }),
+      request(`/api/zones/${encodeURIComponent(zoneId)}/ech-off`, { method: "POST", schema: echOffResponseSchema }),
   },
 
   probe: (target: string, signal?: AbortSignal) =>
-    request("/api/probe", { method: "POST", body: { target }, schema: probeSchema, signal }),
+    request("/api/probe", { method: "POST", body: { target }, schema: probeResponseSchema, signal }),
 
   routes: {
-    list: (signal?: AbortSignal) => request("/api/routes", { schema: routeListSchema, signal }),
+    /** Route, its domain and its deployment's other routes. Does not change anything. */
     get: (id: string, signal?: AbortSignal) =>
-      request(`/api/routes/${encodeURIComponent(id)}`, { schema: routeDetailSchema, signal }),
-    patch: (id: string, body: RoutePatchRequest) =>
+      request(`/api/routes/${encodeURIComponent(id)}`, { schema: routeDetailWireSchema, signal }),
+    /** Pause or resume one route (`enabled`). Changing the target or label of a whole deployment is `deployments.patch`. */
+    patch: (id: string, body: { enabled: boolean; expectedUpdatedAt: string }) =>
       request(`/api/routes/${encodeURIComponent(id)}`, { method: "PATCH", body, schema: routePatchResponseSchema }),
-    remove: (id: string) =>
-      request(`/api/routes/${encodeURIComponent(id)}`, { method: "DELETE", schema: deleteResponseSchema }),
-    check: (id: string) =>
-      request(`/api/routes/${encodeURIComponent(id)}/check`, { method: "POST", schema: routeDetailSchema }),
+    /** Read-only against Cloudflare; the one call that moves a route from `pending_cert` to `active`. */
+    check: (id: string, signal?: AbortSignal) =>
+      request(`/api/routes/${encodeURIComponent(id)}/check`, { method: "POST", schema: routeCheckResponseSchema, signal }),
   },
 
   deployments: {
+    /** `ech=0`: the zone list already has the ECH state, so skip the extra Cloudflare reads. */
+    list: (signal?: AbortSignal) =>
+      request("/api/deployments", { query: { ech: 0 }, schema: deploymentListResponseSchema, signal }),
+    get: (groupId: string, signal?: AbortSignal) =>
+      request(`/api/deployments/${encodeURIComponent(groupId)}`, {
+        query: { ech: 0 },
+        schema: deploymentDetailResponseSchema,
+        signal,
+      }),
     create: (body: DeploymentCreateRequest) =>
       request("/api/deployments", { method: "POST", body, schema: deploymentCreateResponseSchema }),
-    // Aliases (PRD 4.5.2). May answer 404 not_found on older servers: callers use isUnavailable().
-    addHostname: (groupId: string, body: { domainId: string; name: string }) =>
+    /** Target and/or label of every route of the deployment (E23). */
+    patch: (
+      groupId: string,
+      body: { target?: string; projectLabel?: string | null; expectedUpdatedAt: string; saveAnyway?: boolean },
+    ) =>
+      request(`/api/deployments/${encodeURIComponent(groupId)}`, {
+        method: "PATCH",
+        body,
+        schema: deploymentPatchResponseSchema,
+      }),
+    /** Removes the deployment and all its routes. 502 `deployment_delete_incomplete` when some could not be removed; send it again. */
+    remove: (groupId: string) =>
+      request(`/api/deployments/${encodeURIComponent(groupId)}`, { method: "DELETE", schema: deploymentDeleteWireSchema }),
+    addHostname: (groupId: string, body: { domainId: string; name: string; includeSite?: boolean }) =>
       request(`/api/deployments/${encodeURIComponent(groupId)}/hostnames`, {
         method: "POST",
         body,
-        schema: deploymentCreateResponseSchema,
+        schema: hostnameAddResponseSchema,
       }),
     removeHostname: (groupId: string, hostname: string, body: { newPrimary?: string } = {}) =>
       request(`/api/deployments/${encodeURIComponent(groupId)}/hostnames/${encodeURIComponent(hostname)}`, {
         method: "DELETE",
         body,
-        schema: deleteResponseSchema,
+        schema: hostnameRemoveWireSchema,
       }),
-    setPrimary: (groupId: string, hostname: string) =>
+    setPrimary: (groupId: string, body: { hostname: string; expectedUpdatedAt: string }) =>
       request(`/api/deployments/${encodeURIComponent(groupId)}/primary`, {
         method: "PATCH",
-        body: { hostname },
-        schema: okSchema,
+        body,
+        schema: primaryPatchResponseSchema,
       }),
   },
 
+  /** Planned (Mode B). Answers 404 `not_found` until the server has it: callers use `isUnavailable()`. */
   externalDomains: {
     list: (signal?: AbortSignal) => request("/api/external-domains", { schema: externalDomainListSchema, signal }),
     create: (body: { name: string; hostZoneId: string }) =>
       request("/api/external-domains", { method: "POST", body, schema: externalDomainCreateSchema }),
     remove: (id: string) =>
-      request(`/api/external-domains/${encodeURIComponent(id)}`, { method: "DELETE", schema: okSchema }),
+      request(`/api/external-domains/${encodeURIComponent(id)}`, { method: "DELETE", schema: okResponseSchema }),
   },
 
   audit: (
     query: { limit?: number; cursor?: string | null; action?: string; from?: string; to?: string },
     signal?: AbortSignal,
-  ) => request("/api/audit", { query, schema: auditListSchema, signal }),
+  ) => request("/api/audit", { query, schema: auditListResponseSchema, signal }),
 
-  export: (signal?: AbortSignal) => request("/api/export", { schema: exportSchema, signal }),
-  importFile: (file: unknown, dryRun: boolean) =>
-    request("/api/import", { method: "POST", body: file, query: dryRun ? { dryRun: 1 } : undefined, schema: importPreviewSchema }),
+  transfer: {
+    export: (signal?: AbortSignal) => request("/api/export", { schema: exportDocumentSchema, signal }),
+    /** `dryRun` answers with the plan; otherwise with the per-item results. Both may be partial: see `nextCursor`. */
+    import: (document: unknown, options: { dryRun: boolean; cursor?: number | null }) =>
+      request("/api/import", {
+        method: "POST",
+        body: document,
+        query: { dryRun: options.dryRun ? 1 : undefined, cursor: options.cursor ?? undefined },
+        schema: importResponseSchema,
+      }),
+  },
 };

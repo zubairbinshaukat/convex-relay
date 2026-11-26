@@ -1,11 +1,13 @@
 import { useMutation } from "@tanstack/react-query";
 import { Plus, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { ApiError, isUnavailable } from "../../api/client";
+import { ApiError, hasCode, isUnavailable } from "../../api/client";
+import { ERR, WARN } from "../../api/codes";
 import { api } from "../../api/endpoints";
 import { useInvalidateRoutes } from "../../api/queries";
-import type { RouteDto } from "../../api/types";
-import { groupHostnames, previewHostnames, worstStatus, type HostnameEntry } from "../../lib/hostnames";
+import type { RouteView } from "../../api/types";
+import { MAX_ALIASES_PER_DEPLOYMENT } from "@convex-relay/shared";
+import { deploymentVersion, groupHostnames, previewHostnames, worstStatus, type HostnameEntry } from "../../lib/hostnames";
 import { timeAgo } from "../../lib/time";
 import { S } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -17,12 +19,13 @@ import { EchBadge, StatusBadge } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import { useZoneActions, useZoneList } from "../domains/hooks";
 import { DeleteRouteDialog } from "./DeleteRouteDialog";
+import { RemoveHostnameDialog } from "./RemoveHostnameDialog";
 import { useDomainChoices } from "./useDomainChoices";
 
 const DAY = 24 * 3_600_000;
 
 /** Aliases (PRD 4.5.1): every address of this deployment, each with its own status, copy and remove. */
-export function HostnamesPanel({ routes, current, onChanged }: { routes: RouteDto[]; current: RouteDto; onChanged: () => void }) {
+export function HostnamesPanel({ routes, current, onChanged }: { routes: RouteView[]; current: RouteView; onChanged: () => void }) {
   const entries = groupHostnames(routes);
   const toast = useToast();
   const invalidate = useInvalidateRoutes();
@@ -31,14 +34,20 @@ export function HostnamesPanel({ routes, current, onChanged }: { routes: RouteDt
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<HostnameEntry | null>(null);
   const [deleteApp, setDeleteApp] = useState(false);
+  const full = entries.length >= MAX_ALIASES_PER_DEPLOYMENT;
 
+  // E14: the primary change carries the version of the deployment the screen is showing.
   const makePrimary = useMutation({
-    mutationFn: (e: HostnameEntry) => api.deployments.setPrimary(current.deploymentGroup, e.cloud.hostname),
+    mutationFn: (e: HostnameEntry) =>
+      api.deployments.setPrimary(current.deploymentGroup, { hostname: e.cloud.hostname, expectedUpdatedAt: deploymentVersion(routes) }),
     onSuccess: async (_r, e) => {
       await invalidate();
       toast({ title: S.hostnames.primaryToast(e.cloud.hostname) });
     },
-    onError: (err) => toast({ tone: "bad", title: isUnavailable(err) ? S.common.notAvailableTitle : err instanceof ApiError ? err.message : S.common.somethingWrong }),
+    onError: async (err) => {
+      await invalidate(); // a conflict means the screen is stale: show what is there now
+      toast({ tone: "bad", title: isUnavailable(err) ? S.common.notAvailableTitle : err instanceof ApiError ? err.message : S.common.somethingWrong });
+    },
   });
 
   return (
@@ -48,14 +57,15 @@ export function HostnamesPanel({ routes, current, onChanged }: { routes: RouteDt
           <h3 id="hostnames-title" className="text-xl">{S.hostnames.title}</h3>
           <p className="text-sm text-muted">{S.hostnames.help}</p>
         </div>
-        <Button size="sm" icon={<Plus aria-hidden className="size-4" />} onClick={() => setAdding(true)}>{S.hostnames.add}</Button>
+        <Button size="sm" icon={<Plus aria-hidden className="size-4" />} disabled={full} onClick={() => setAdding(true)}>{S.hostnames.add}</Button>
       </div>
+      {full ? <p className="text-sm text-muted">{S.hostnames.tooMany(MAX_ALIASES_PER_DEPLOYMENT)}</p> : null}
 
       <ul className="space-y-2">
         {entries.map((e) => {
-          const echOn = e.cloud.mode === "cloudflare" && zones.find((z) => z.name === e.cloud.domainName)?.ech === "on";
           const zone = zones.find((z) => z.name === e.cloud.domainName);
-          const seen = e.cloud.lastSeenAt ?? null;
+          const echOn = zone?.ech === "on";
+          const seen = e.cloud.lastSeenAt;
           const recent = seen !== null && Date.now() - Date.parse(seen) < DAY;
           return (
             <li key={e.cloud.id} className="rounded-2xl border border-line bg-surface p-3.5">
@@ -89,7 +99,7 @@ export function HostnamesPanel({ routes, current, onChanged }: { routes: RouteDt
 
       {adding ? <AddAliasDialog group={current.deploymentGroup} existing={routes} onClose={() => setAdding(false)} onAdded={onChanged} /> : null}
       {removing ? (
-        <RemoveAliasDialog
+        <RemoveHostnameDialog
           entry={removing}
           entries={entries}
           group={current.deploymentGroup}
@@ -103,7 +113,7 @@ export function HostnamesPanel({ routes, current, onChanged }: { routes: RouteDt
   );
 }
 
-function AddAliasDialog({ group, existing, onClose, onAdded }: { group: string; existing: RouteDto[]; onClose: () => void; onAdded: () => void }) {
+function AddAliasDialog({ group, existing, onClose, onAdded }: { group: string; existing: RouteView[]; onClose: () => void; onAdded: () => void }) {
   const choices = useDomainChoices();
   const toast = useToast();
   const invalidate = useInvalidateRoutes();
@@ -116,11 +126,21 @@ function AddAliasDialog({ group, existing, onClose, onAdded }: { group: string; 
 
   const add = useMutation({
     mutationFn: () => api.deployments.addHostname(group, { domainId: domain!.id, name: name.trim().toLowerCase() }),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
       await invalidate();
-      toast({ title: S.hostnames.addedToast, description: S.common.liveWithin60 });
+      // E24: an address on a zone whose ECH is on works, but the answer carries a warning to show.
+      const echWarn = result.warnings.some((w) => w.code === WARN.echOn);
+      toast(
+        echWarn && domain
+          ? { tone: "warn", title: S.hostnames.addedToast, description: S.hostnames.addedEchWarn(domain.name) }
+          : { title: S.hostnames.addedToast, description: result.note },
+      );
       onAdded();
       onClose();
+    },
+    onError: (error) => {
+      // Someone else filled the last slot (or removed hostnames): the list is stale, refresh it.
+      if (hasCode(error, ERR.tooManyHostnames) || hasCode(error, ERR.hostnameTaken)) void invalidate();
     },
   });
 
@@ -157,80 +177,3 @@ function AddAliasDialog({ group, existing, onClose, onAdded }: { group: string; 
     </Dialog>
   );
 }
-
-function RemoveAliasDialog({
-  entry,
-  entries,
-  group,
-  onClose,
-  onDeleteApp,
-  onRemoved,
-}: {
-  entry: HostnameEntry;
-  entries: HostnameEntry[];
-  group: string;
-  onClose: () => void;
-  onDeleteApp: () => void;
-  onRemoved: () => void;
-}) {
-  const toast = useToast();
-  const invalidate = useInvalidateRoutes();
-  const others = entries.filter((e) => e.cloud.id !== entry.cloud.id);
-  const [newPrimary, setNewPrimary] = useState(others[0]?.cloud.hostname ?? "");
-
-  const remove = useMutation({
-    mutationFn: () => api.deployments.removeHostname(group, entry.cloud.hostname, entry.isPrimary ? { newPrimary } : {}),
-    onSuccess: async () => {
-      await invalidate();
-      toast({ title: S.hostnames.removedToast });
-      onRemoved();
-      onClose();
-    },
-  });
-
-  // E21: the last address cannot be removed on its own.
-  if (others.length === 0) {
-    return (
-      <Dialog open onClose={onClose} title={S.hostnames.lastBlockedTitle} footer={<><Button onClick={onClose}>{S.common.close}</Button><Button variant="danger" onClick={onDeleteApp}>{S.hostnames.deleteApp}</Button></>}>
-        <p className="text-sm">{S.hostnames.lastBlockedBody}</p>
-      </Dialog>
-    );
-  }
-
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={S.hostnames.removeTitle(entry.cloud.hostname)}
-      footer={
-        <>
-          <Button onClick={onClose}>{S.common.cancel}</Button>
-          <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>{entry.isPrimary ? S.hostnames.newPrimaryCta : S.hostnames.removeConfirm}</Button>
-        </>
-      }
-    >
-      <div className="space-y-4">
-        <p className="text-sm">{S.hostnames.removeBody}</p>
-        <ul className="font-mono text-sm break-all">
-          <li>{entry.cloud.hostname}</li>
-          {entry.site ? <li>{entry.site.hostname}</li> : null}
-        </ul>
-        {entry.cloud.lastSeenAt && Date.now() - Date.parse(entry.cloud.lastSeenAt) < DAY ? <Callout tone="warn">{S.hostnames.stillUsed}</Callout> : null}
-        {entry.isPrimary ? (
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-semibold">{S.hostnames.newPrimaryTitle}</legend>
-            <p className="text-sm text-muted">{S.hostnames.newPrimaryBody}</p>
-            {others.map((o) => (
-              <label key={o.cloud.id} className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-line px-3.5">
-                <input type="radio" name="new-primary" className="size-5 accent-(--primary)" checked={newPrimary === o.cloud.hostname} onChange={() => setNewPrimary(o.cloud.hostname)} />
-                <span className="font-mono text-sm break-all">{o.cloud.hostname}</span>
-              </label>
-            ))}
-          </fieldset>
-        ) : null}
-        {remove.error ? <ErrorMessage error={remove.error} /> : null}
-      </div>
-    </Dialog>
-  );
-}
-

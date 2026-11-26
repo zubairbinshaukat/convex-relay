@@ -32,14 +32,14 @@ Local (simulated KV, safe, used by `pnpm dev:relay`):
 
 ```powershell
 cd apps/relay
-pnpm exec wrangler kv key put --binding RELAY_ROUTES "test.proxy.rulebox.org" --path seed/test-route.json --local
+pnpm exec wrangler kv key put --binding RELAY_ROUTES "test.proxy.example.com" --path seed/test-route.json --local
 ```
 
 Real account (do this only after pasting the KV id into `wrangler.toml`):
 
 ```powershell
 cd apps/relay
-pnpm exec wrangler kv key put --binding RELAY_ROUTES "test.proxy.rulebox.org" --path seed/test-route.json --remote
+pnpm exec wrangler kv key put --binding RELAY_ROUTES "test.proxy.example.com" --path seed/test-route.json --remote
 ```
 
 ## Deploy and verify (M1 acceptance)
@@ -50,12 +50,12 @@ pnpm exec wrangler kv key put --binding RELAY_ROUTES "test.proxy.rulebox.org" --
 3. Run the `--remote` seed command above.
 4. `pnpm deploy:relay` from the repo root.
 5. Cloudflare dashboard: Workers & Pages -> `relay` -> Settings -> Domains & Routes ->
-   Add -> Custom domain -> `test.proxy.rulebox.org`.
-6. Confirm ECH is off for that hostname: `curl "https://dns.google/resolve?name=test.proxy.rulebox.org&type=HTTPS"` has no `ech=`.
-7. `curl -i https://test.proxy.rulebox.org` returns "This Convex deployment is running"
-   and an `x-relay: 1` header. `curl https://test.proxy.rulebox.org/_relay/health` returns
-   `{"ok":true,"host":"test.proxy.rulebox.org","routed":true}`.
-8. Point an app at `https://test.proxy.rulebox.org` and, in Chrome on the affected
+   Add -> Custom domain -> `test.proxy.example.com`.
+6. Confirm ECH is off for that hostname: `curl "https://dns.google/resolve?name=test.proxy.example.com&type=HTTPS"` has no `ech=`.
+7. `curl -i https://test.proxy.example.com` returns "This Convex deployment is running"
+   and an `x-relay: 1` header. `curl https://test.proxy.example.com/_relay/health` returns
+   `{"ok":true,"host":"test.proxy.example.com","routed":true}`.
+8. Point an app at `https://test.proxy.example.com` and, in Chrome on the affected
    network without VPN, check DevTools -> Network -> WS shows status 101.
 
 ## Local development

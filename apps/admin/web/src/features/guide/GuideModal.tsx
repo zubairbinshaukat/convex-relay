@@ -1,9 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, ExternalLink, Hourglass, Info, MousePointerClick, RefreshCw, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api } from "../../api/endpoints";
 import { qk, useRouteDetail } from "../../api/queries";
-import type { DnsRecordsCard, RouteDetail } from "../../api/types";
+import type { DnsRecordsCard, RouteDetailView as RouteDetail } from "../../api/types";
 import { FIND_PROVIDER_STEPS, PROVIDERS, REMINDER_AFTER_MS, getProvider, publicDnsUrl, type Provider } from "../../guide/providers";
 import { envLines, groupHostnames } from "../../lib/hostnames";
 import type { LocationApi } from "../../lib/location";
@@ -408,9 +407,9 @@ function Stages({ states }: { states: [StageState, StageState, StageState] }) {
 
 function StepCheck({ card, detail, preview }: { card: DnsRecordsCard; detail: RouteDetail | undefined; preview: boolean }) {
   const qc = useQueryClient();
+  // The detail query runs the check itself (see `useRouteDetail`), so "check now" = read it again.
   const check = useMutation({
-    mutationFn: () => api.routes.check(detail!.route.id),
-    onSuccess: (fresh) => qc.setQueryData(qk.route(fresh.route.id), fresh),
+    mutationFn: () => qc.refetchQueries({ queryKey: qk.route(detail!.route.id), exact: true }),
   });
   const verified = card.records.filter((r) => r.status === "verified").length;
   const total = card.records.length;

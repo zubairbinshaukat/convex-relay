@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { RouteDto } from "../src/api/types";
+import type { RouteView } from "../src/api/types";
 import { envLines, groupHostnames, previewHostnames, relativeHost, worstStatus } from "../src/lib/hostnames";
 
-const route = (over: Partial<RouteDto>): RouteDto => ({
-  id: "r", domainId: "d", domainName: "example.com", mode: "cloudflare", deploymentGroup: "g", projectLabel: null,
-  hostname: "shop.proxy.example.com", kind: "cloud", targetUrl: "https://a.convex.cloud", enabled: true, status: "active",
-  statusDetail: null, lastCheckedAt: null, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...over,
+const route = (over: Partial<RouteView>): RouteView => ({
+  id: "r", domainId: "d", domainName: "example.com", deploymentGroup: "g", projectLabel: null,
+  hostname: "shop.proxy.example.com", kind: "cloud", target: "https://a.convex.cloud", enabled: true, status: "active",
+  statusDetail: null, lastCheckedAt: null, cfResourceType: "workers_domain", cfResourceId: null, isPrimary: false, lastSeenAt: null,
+  createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...over,
 });
 
 describe("previewHostnames (E1, E4)", () => {

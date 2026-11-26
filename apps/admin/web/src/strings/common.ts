@@ -29,6 +29,7 @@ export const common = {
   networkDown: "Could not reach the server.",
   somethingWrong: "Something went wrong here",
   somethingWrongBody: "This part of the page hit an unexpected problem. The rest of the dashboard still works.",
+  notConfiguredTitle: "Cloudflare is not connected yet",
   notAvailableTitle: "Not available in this version yet",
   notAvailableBody: "The admin service you are connected to does not have this feature yet. Nothing is broken; it will appear after an update.",
   rateLimited: (seconds: number | null) =>

@@ -1,7 +1,11 @@
-# admin (Cloudflare Worker, API only)
+# admin (Cloudflare Worker: API and dashboard)
 
-Admin API of Convex Relay: built-in login (password + authenticator code), sessions in D1, and
-the `/api` resource endpoints (zones, health, probe, audit, deployments and routes; aliases and external domains come next). No UI yet; the `/setup` screen arrives in M3.
+Admin Worker of Convex Relay: built-in login (password + authenticator code), sessions in D1, the `/api`
+resource endpoints (zones, health, probe, audit, deployments, routes, aliases, groups, export and import) and the
+dashboard (`apps/admin/web`, built to `web/dist` and served as Workers Static Assets: only `/api/*` runs Worker code,
+every other path is a static file or falls back to `index.html`, which includes `/setup`). External domains
+("Mode B") are planned: `GET /api/external-domains` answers 404 `not_found` until then and the dashboard shows
+"not available in this version yet".
 Cloudflare Access is not used: the built-in login is the only protection.
 
 Needs Node 22+ for Wrangler (the tests also run on Node 20) and pnpm.
@@ -16,13 +20,15 @@ Needs Node 22+ for Wrangler (the tests also run on Node 20) and pnpm.
 | `RELAY_ROUTES` | KV binding | same namespace as the relay Worker |
 | `CF_ACCOUNT_ID` | var | your Cloudflare account id |
 | `RELAY_WORKER_NAME` | var | Worker that custom domains attach to (default `relay`) |
-| `ADMIN_HOST` | var | hostname the admin is served on, e.g. `proxy.rulebox.org` |
+| `ADMIN_HOST` | var | hostname the admin is served on, e.g. `proxy.example.com` |
 | `CF_API_TOKEN` | secret | Cloudflare API token (PRD section 9, step 3) |
 | `SETUP_TOKEN` | secret | random, 32+ chars; required once for `/setup` |
 | `SESSION_SECRET` | secret | random, 32+ chars; derives the key that encrypts TOTP secrets |
 
 Secrets live only in Cloudflare (`wrangler secret put`) or in the git-ignored `.dev.vars`.
-Copy `.dev.vars.example` to `.dev.vars` for local work.
+Copy `.dev.vars.example` to `.dev.vars` for local work. Without a real `CF_API_TOKEN` and `CF_ACCOUNT_ID` the
+Cloudflare-backed endpoints answer 503 `server_misconfigured` (the dashboard says "Cloudflare is not connected yet");
+login, `/api/health`, the audit log, `GET /api/deployments` and export keep working.
 
 Changing `SESSION_SECRET` makes stored TOTP secrets undecryptable. Recovery codes keep working
 (they do not depend on it), or run `pnpm admin:reset` and redo setup.
@@ -32,10 +38,24 @@ Changing `SESSION_SECRET` makes stored TOTP secrets undecryptable. Recovery code
 ```powershell
 pnpm install
 pnpm db:migrate         # applies /migrations to the LOCAL D1 only
-pnpm dev:admin          # wrangler dev on http://localhost:8787
+pnpm build:web          # the Worker config points at web/dist, so build the dashboard once first
+pnpm dev:admin          # wrangler dev on http://localhost:8787 (local simulated D1 and KV; never --remote)
 pnpm test               # whole workspace; Cloudflare and Convex are always mocked
 pnpm typecheck
 ```
+
+`pnpm deploy:admin` builds the dashboard first and then runs `wrangler deploy`.
+
+### Dashboard contract
+
+The dashboard and this API describe the wire format once: the response interfaces in `packages/shared/src/api.ts`
+and `auth.ts` and their Zod schemas in `packages/shared/src/responses.ts` (a compile-time check keeps each schema equal
+to its interface). The dashboard parses every live response with these schemas, its demo server builds its answers with
+them, and `test/contract.test.ts` runs the dashboard's own client code (`web/src/api/*`) against the real app
+(`createApp`, the Cloudflare fake, D1/KV, a real session): every endpoint the dashboard uses, every answer parsed and
+compared with the raw JSON (a field the schema does not know fails the test), and every error code the UI gives a meaning
+(`web/src/api/codes.ts`) provoked or found in this Worker's source. Adding a field means adding it to the interface and the
+schema; renaming one fails a test instead of breaking a screen.
 
 ## API (this step)
 
@@ -55,26 +75,28 @@ All errors: `{ "error": { "code", "message", "hint" } }`.
 All of these need a session. `PATCH`/`POST` also need the `Origin` + JSON rules below. Cloudflare
 failures map to the standard error body: `missing_permission` -> 403 (the hint names the exact token
 permission, E12), `rate_limited` -> 429, other Cloudflare problems -> 502 (never 401, which means
-"log in again"). The API token never appears in any response or log.
+"log in again"). A Cloudflare 404 that reaches the client is `cloudflare_not_found`: `not_found` means only "this path does
+not exist on the admin" (the dashboard shows that as "not available in this version yet"). The API token never appears in any response or log.
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| GET | `/api/zones` | | `{ zones: [{ id, name, status, configured, enabled, proxyBase, defaultProxyBase, routeCount, ech, echError, missing, updatedAt }] }` |
+| GET | `/api/zones` | | `{ zones: [{ id, name, status, domainId, configured, enabled, proxyBase, defaultProxyBase, routeCount, ech, echError, missing, updatedAt }] }` |
 | PATCH | `/api/zones/:zoneId` | `{ enabled?, proxyBase?, expectedUpdatedAt? }` (at least one of the first two) | `{ zone: { id, name, enabled, proxyBase, updatedAt } }` |
 | POST | `/api/zones/:zoneId/ech-off` | `{}` | `{ zoneId, ech, verified }` |
 | GET | `/api/health` | | `{ ok, checks: { db, kv, accountId, token, permissions } }` |
 | POST | `/api/probe` | `{ target }` | `{ deployment, cloud: { url, ok, status, error }, site: { ... } }` |
 | GET | `/api/audit` | `limit` (1-200, default 50), `cursor`, `action`, `from`, `to` | `{ entries: [{ id, at, actor, action, subject, result, detail }], nextCursor }` |
 
-- **Zones.** The list merges Cloudflare's zones with D1 `domains` rows. A zone with no row shows
-  `configured: false`, `enabled: false` and the default base `proxy.<zone>`. A row whose zone Cloudflare
+- **Zones.** The list merges Cloudflare's zones with D1 `domains` rows. `domainId` is the id of that row: the value
+  to send as `domainId` to `POST /api/deployments` and `.../hostnames` (`null` while the zone has no row). A zone with no
+  row shows `configured: false`, `enabled: false` and the default base `proxy.<zone>`. A row whose zone Cloudflare
   no longer returns is listed with `missing: true` (E16) and is never deleted. ECH is read live per
   zone; a failed read gives `ech: null` plus `echError` for that zone only. At most 40 zones get an ECH
   read per request (enabled zones first; the rest report `echError.code = "ech_not_read"`) to stay inside
   the free plan's 50 subrequests.
 - **PATCH.** Upserts the row (`mode = cloudflare`; a row created by PATCH starts disabled unless
   `enabled: true` is sent). `proxyBase` is a full hostname that is the zone or inside it
-  (`proxy.rulebox.org`); `""` means the bare zone and is stored as the zone name. Pass the `updatedAt`
+  (`proxy.example.com`); `""` means the bare zone and is stored as the zone name. Pass the `updatedAt`
   you last saw as `expectedUpdatedAt` (or `null` if the zone was not configured yet): a mismatch
   answers 409 `conflict` and nothing is written (E14). The change is audited as `zone.update`.
 - **ech-off.** The only place the admin changes a Cloudflare zone setting. PATCHes `ech` to `off`,
@@ -188,8 +210,8 @@ writes 2 KV keys and deleting one deletes 1; the free plan allows 1 000 KV write
 ### Deployments, aliases and the primary hostname (Mode A, M2 step 2c)
 
 A **deployment** is a `deployment_group`: one or more **hostnames** (aliases), each a pair of a cloud route and,
-optionally, a site route (PRD 4.5.1). The site route of `quiz.proxy.rulebox.org` is recognised by the naming
-scheme (`quiz-site.proxy.rulebox.org`). Aliases can live on any enabled Cloudflare-mode domain. One deployment
+optionally, a site route (PRD 4.5.1). The site route of `quiz.proxy.example.com` is recognised by the naming
+scheme (`quiz-site.proxy.example.com`). Aliases can live on any enabled Cloudflare-mode domain. One deployment
 has at most **5 hostnames** (`too_many_hostnames`): it keeps every group-wide request below the free plan's 50
 subrequests (measured numbers below). All endpoints need a session; writes need the `Origin` + JSON rules.
 
@@ -361,7 +383,7 @@ add `-H "Origin: https://<ADMIN_HOST>"`.
    (use e.g. `openssl rand -base64 48` for the last two).
 6. `pnpm deploy:admin`, then attach `ADMIN_HOST` as a Custom Domain (Workers & Pages -> admin ->
    Settings -> Domains & Routes).
-7. First account, before any UI exists:
+7. First account: open `https://<ADMIN_HOST>/setup` (the dashboard's wizard does the same as the calls below), or by hand:
 
 ```bash
 H=https://<ADMIN_HOST>

@@ -83,6 +83,18 @@ export interface SetupFinishResponse {
   recoveryCodes: string[];
 }
 
+export interface LoginResponse {
+  username: string;
+  sessionExpiresAt: string;
+  /** Only when a recovery code was used: how many are left. `null` for a normal authenticator code. */
+  recoveryCodesRemaining: number | null;
+}
+
+/** `POST /api/auth/logout` and `/logout-all`. */
+export interface OkResponse {
+  ok: true;
+}
+
 export interface MeResponse {
   username: string;
   sessionExpiresAt: string;

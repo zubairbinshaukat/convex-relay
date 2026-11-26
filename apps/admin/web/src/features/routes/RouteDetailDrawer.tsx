@@ -1,12 +1,13 @@
-import { convexUrls, parseDeploymentInput } from "@convex-relay/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { parseDeploymentInput } from "@convex-relay/shared";
+import { useMutation } from "@tanstack/react-query";
 import { BookOpen, Globe, Plug, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { ApiError, isConflict } from "../../api/client";
+import { hasCode, isConflict, isGone } from "../../api/client";
+import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
-import { qk, useInvalidateRoutes, useRouteDetail } from "../../api/queries";
-import type { RouteDetail } from "../../api/types";
-import { deploymentName, envLines, groupHostnames, worstStatus } from "../../lib/hostnames";
+import { useInvalidateRoutes, useRouteDetail } from "../../api/queries";
+import type { RouteDetailView } from "../../api/types";
+import { deploymentName, envLines, groupHostnames, partnerHostname, worstStatus } from "../../lib/hostnames";
 import type { LocationApi } from "../../lib/location";
 import { timeAgo } from "../../lib/time";
 import { S } from "../../strings";
@@ -27,7 +28,9 @@ import { HostnamesPanel } from "./HostnamesPanel";
 
 export function RouteDetailDrawer({ id, nav }: { id: string; nav: LocationApi }) {
   const detail = useRouteDetail(id);
+  const { zones } = useZoneList();
   const data = detail.data;
+  const echOn = data ? zones.find((z) => z.name === data.domain.name)?.ech === "on" : false;
   return (
     <Dialog
       open
@@ -36,7 +39,7 @@ export function RouteDetailDrawer({ id, nav }: { id: string; nav: LocationApi })
       onClose={nav.close}
       title={data ? data.route.hostname : S.routes.detail.title}
       description={data ? `${data.domain.name} · ${S.routes.kind[data.route.kind]}` : undefined}
-      headerExtra={data ? <div className="mt-2 flex flex-wrap gap-1.5"><StatusBadge status={worstStatus([data.route.status, ...data.siblings.filter((s) => s.hostname === partnerOf(data)).map((s) => s.status)])} />{data.domain.ech === "on" ? <EchBadge /> : null}</div> : null}
+      headerExtra={data ? <div className="mt-2 flex flex-wrap gap-1.5"><StatusBadge status={worstStatus([data.route.status, ...data.siblings.filter((s) => s.hostname === partnerOf(data)).map((s) => s.status)])} />{echOn ? <EchBadge /> : null}</div> : null}
     >
       {detail.isLoading ? (
         <div className="space-y-4" aria-busy="true" aria-label={S.common.loading}>
@@ -44,7 +47,7 @@ export function RouteDetailDrawer({ id, nav }: { id: string; nav: LocationApi })
           <Skeleton className="h-40 w-full" />
         </div>
       ) : detail.isError ? (
-        detail.error instanceof ApiError && detail.error.status === 404 && detail.error.code === "not_found" ? (
+        isGone(detail.error) ? (
           <Callout tone="warn" title={S.routes.detail.gone} actions={<Button size="sm" onClick={nav.close}>{S.common.close}</Button>} />
         ) : (
           <ErrorMessage error={detail.error} title={S.routes.detail.loadFailed} onRetry={() => void detail.refetch()} />
@@ -56,22 +59,18 @@ export function RouteDetailDrawer({ id, nav }: { id: string; nav: LocationApi })
   );
 }
 
-function partnerOf(data: RouteDetail): string {
-  const [label, ...rest] = data.route.hostname.split(".");
-  return data.route.kind === "cloud" ? `${label}-site.${rest.join(".")}` : `${label!.replace(/-site$/, "")}.${rest.join(".")}`;
-}
+const partnerOf = (data: RouteDetailView): string => partnerHostname(data.route.hostname, data.route.kind);
 
-function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationApi; refetch: () => Promise<unknown> }) {
+function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: LocationApi; refetch: () => Promise<unknown> }) {
   const { route, domain, siblings, checks, dnsRecords } = data;
   const toast = useToast();
-  const qc = useQueryClient();
   const invalidate = useInvalidateRoutes();
   const { zones } = useZoneList();
   const { echOff } = useZoneActions();
   const all = useMemo(() => [route, ...siblings], [route, siblings]);
   const entries = useMemo(() => groupHostnames(all), [all]);
 
-  const initialTarget = deploymentName(route.targetUrl);
+  const initialTarget = deploymentName(route.target);
   const [target, setTarget] = useState(initialTarget);
   const [label, setLabel] = useState(route.projectLabel ?? "");
   const [confirmTarget, setConfirmTarget] = useState(false);
@@ -90,24 +89,30 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
   const labelChanged = label.trim() !== (route.projectLabel ?? "");
   const dirty = targetChanged || labelChanged;
 
+  // Re-check = run the whole read again: the check itself, then the route and its deployment.
   const check = useMutation({
-    mutationFn: () => api.routes.check(route.id),
-    onSuccess: async (fresh) => {
-      qc.setQueryData(qk.route(route.id), fresh);
+    mutationFn: async () => {
+      await refetch();
       await invalidate();
     },
   });
 
+  // Target and label belong to the whole deployment (E23): one call changes every address of it.
+  const [saveAnyway, setSaveAnyway] = useState(false);
   const save = useMutation({
-    mutationFn: async () => {
-      const body: { target?: string; projectLabel?: string | null; expectedUpdatedAt: string } = { expectedUpdatedAt: route.updatedAt };
-      if (targetChanged && targetName) body.target = route.kind === "cloud" ? convexUrls(targetName).cloud : convexUrls(targetName).site;
+    mutationFn: async (anyway: boolean) => {
+      const body: { target?: string; projectLabel?: string | null; expectedUpdatedAt: string; saveAnyway?: boolean } = {
+        expectedUpdatedAt: data.deployment.updatedAt,
+      };
+      if (targetChanged && targetName) body.target = targetName;
       if (labelChanged) body.projectLabel = label.trim() === "" ? null : label.trim();
-      return api.routes.patch(route.id, body);
+      if (anyway) body.saveAnyway = true;
+      return api.deployments.patch(route.deploymentGroup, body);
     },
     onSuccess: async (r) => {
       setConflict(false);
       setConfirmTarget(false);
+      setSaveAnyway(false);
       await invalidate();
       toast({ title: S.routes.detail.savedToast, description: r.note ?? S.common.liveWithin60 });
     },
@@ -117,14 +122,21 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
     },
   });
 
+  // Pausing applies to an address: its main route and its `.site` route, one call each (each with its own version token).
   const toggle = useMutation({
-    mutationFn: (enabled: boolean) => api.routes.patch(route.id, { enabled, expectedUpdatedAt: route.updatedAt }),
+    mutationFn: async (enabled: boolean) => {
+      const partner = siblings.find((s) => s.hostname === partnerOf(data));
+      for (const r of partner ? [route, partner] : [route]) {
+        if (r.enabled !== enabled) await api.routes.patch(r.id, { enabled, expectedUpdatedAt: r.updatedAt });
+      }
+    },
     onSuccess: async (_r, enabled) => {
       await invalidate();
       toast({ title: enabled ? S.routes.detail.resumeToast : S.routes.detail.pauseToast });
     },
-    onError: (e) => {
+    onError: async (e) => {
       if (isConflict(e)) setConflict(true);
+      await invalidate();
     },
   });
 
@@ -133,7 +145,8 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
   const zone = zones.find((z) => z.name === domain.name);
   const pending = ["pending_dns", "pending_cert", "provisioning"].includes(route.status);
   const lastChecked = checks.map((c) => c.at).filter((x): x is string => !!x).sort().pop() ?? route.lastCheckedAt;
-  const saveError = save.error && !isConflict(save.error) ? save.error : null;
+  const unreachable = hasCode(save.error, ERR.targetUnreachable);
+  const saveError = save.error && !isConflict(save.error) && !unreachable ? save.error : null;
   const okChecks = checks.filter((c) => c.state === "ok").length;
 
   return (
@@ -169,7 +182,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
         </Callout>
       ) : null}
 
-      {domain.ech === "on" && zone ? (
+      {zone?.ech === "on" ? (
         <Callout tone="warn" title={S.routes.detail.ech24(domain.name)} actions={<Button size="sm" loading={echOff.isPending} onClick={() => echOff.mutate(zone)}>{S.routes.echOn.turnOff}</Button>}>
           {S.routes.echOn.explain}
         </Callout>
@@ -180,8 +193,8 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
         <RequestPath
           state={route.status === "active" ? "flowing" : route.status === "error" ? "blocked" : route.status === "disabled" ? "paused" : "waiting"}
           blockedAt={0}
-          details={[undefined, (entries.find((e) => e.isPrimary) ?? entries[0])?.cloud.hostname ?? route.hostname, deploymentName(route.targetUrl)]}
-          label={S.routes.detail.pathLabel(route.hostname, deploymentName(route.targetUrl))}
+          details={[undefined, (entries.find((e) => e.isPrimary) ?? entries[0])?.cloud.hostname ?? route.hostname, deploymentName(route.target)]}
+          label={S.routes.detail.pathLabel(route.hostname, deploymentName(route.target))}
         />
         <div className="flex flex-wrap items-center gap-4 border-t border-line pt-4">
           <ProgressRing value={okChecks} total={checks.length} label={S.routes.detail.healthScore(okChecks, checks.length)} tone={okChecks === checks.length ? "ok" : checks.some((c) => c.state === "failed") ? "bad" : "primary"} />
@@ -195,6 +208,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
         </div>
         <HealthChecklist checks={checks} now={now} label={S.routes.detail.healthTitle} />
         {pending ? <p className="text-sm text-muted">{S.routes.pendingNote} {S.common.liveWithin60}</p> : null}
+        {data.checkError ? <><p className="text-sm text-muted">{S.routes.detail.checkUnavailable}</p><ErrorMessage error={data.checkError} /></> : null}
         {check.error ? <ErrorMessage error={check.error} /> : null}
       </section>
       {/* External domain records */}
@@ -252,17 +266,27 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
           onSubmit={(e) => {
             e.preventDefault();
             if (targetChanged) setConfirmTarget(true);
-            else if (labelChanged) save.mutate();
+            else if (labelChanged) save.mutate(false);
           }}
         >
           <Field label={S.routes.detail.targetLabel} hint={S.routes.detail.targetHint} error={target.trim() !== "" && !targetName ? S.routes.add.targetInvalid : undefined}>
             {(p) => <Input {...p} autoCapitalize="none" spellCheck={false} value={target} onChange={(e) => setTarget(e.target.value)} />}
           </Field>
           <Field label={S.routes.detail.labelLabel} optional={S.common.optional}>
-            {(p) => <Input {...p} maxLength={80} value={label} onChange={(e) => setLabel(e.target.value)} />}
+            {(p) => <Input {...p} maxLength={64} value={label} onChange={(e) => setLabel(e.target.value)} />}
           </Field>
+          {unreachable ? (
+            <Callout
+              tone="warn"
+              urgent
+              title={S.routes.detail.targetUnreachableTitle}
+              actions={<Button size="sm" loading={save.isPending && saveAnyway} onClick={() => { setSaveAnyway(true); save.mutate(true); }}>{S.routes.detail.saveAnyway}</Button>}
+            >
+              {S.routes.detail.targetUnreachableBody}
+            </Callout>
+          ) : null}
           {saveError ? <ErrorMessage error={saveError} /> : null}
-          <Button type="submit" variant="primary" loading={save.isPending} disabled={!dirty || !targetName}>{S.routes.detail.saveChanges}</Button>
+          <Button type="submit" variant="primary" loading={save.isPending && !saveAnyway} disabled={!dirty || !targetName}>{S.routes.detail.saveChanges}</Button>
         </form>
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-card">
           <div>
@@ -291,7 +315,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
         footer={
           <>
             <Button onClick={() => setConfirmTarget(false)}>{S.common.cancel}</Button>
-            <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>{S.routes.detail.targetConfirmCta}</Button>
+            <Button variant="primary" loading={save.isPending} onClick={() => { setSaveAnyway(false); save.mutate(false); }}>{S.routes.detail.targetConfirmCta}</Button>
           </>
         }
       >

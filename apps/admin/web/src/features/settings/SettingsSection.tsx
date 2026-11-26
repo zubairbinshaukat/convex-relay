@@ -1,19 +1,18 @@
 import { useMutation } from "@tanstack/react-query";
-import { CheckCircle2, Download, Gauge, HelpCircle, LogOut, RefreshCw, Settings, Upload, XCircle } from "lucide-react";
-import { useState, type ChangeEvent } from "react";
-import { isUnavailable } from "../../api/client";
+import { CheckCircle2, Gauge, HelpCircle, LogOut, RefreshCw, Settings, XCircle } from "lucide-react";
+import { useState } from "react";
 import { api } from "../../api/endpoints";
-import { useHealth, useInvalidateRoutes } from "../../api/queries";
-import type { ImportPreview } from "../../api/types";
+import { useHealth } from "../../api/queries";
 import { useTheme, type ThemePref } from "../../lib/theme";
 import { S } from "../../strings";
 import { Button } from "../../ui/Button";
 import { cn } from "../../ui/cn";
 import { Dialog } from "../../ui/Dialog";
-import { ErrorMessage, FeatureUnavailable } from "../../ui/Errors";
+import { ErrorMessage } from "../../ui/Errors";
 import { Callout, Card, Skeleton } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
 import { useAuth } from "../auth/AuthContext";
+import { DataCard } from "./DataCard";
 import { PageHeader, ProgressRing } from "../../ui/visuals";
 
 /** A tiny drawing of the dashboard in each theme, used on the appearance picker. Decorative. */
@@ -184,117 +183,6 @@ function SchemeCard() {
           </div>
         ))}
       </dl>
-    </Card>
-  );
-}
-
-function readText(file: File): Promise<string> {
-  if (typeof file.text === "function") return file.text();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(file);
-  });
-}
-
-function DataCard() {
-  const d = S.settings.data;
-  const toast = useToast();
-  const invalidate = useInvalidateRoutes();
-  const [file, setFile] = useState<unknown>(null);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-
-  const exportMut = useMutation({
-    mutationFn: () => api.export(),
-    onSuccess: (data) => {
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = d.exportFile;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      toast({ title: d.exportDone });
-    },
-  });
-
-  const dryRun = useMutation({
-    mutationFn: (payload: unknown) => api.importFile(payload, true),
-    onSuccess: setPreview,
-  });
-  const apply = useMutation({
-    mutationFn: () => api.importFile(file, false),
-    onSuccess: async () => {
-      await invalidate();
-      toast({ title: d.applied });
-      setPreview(null);
-      setFile(null);
-    },
-  });
-
-  async function onFile(event: ChangeEvent<HTMLInputElement>) {
-    const f = event.target.files?.[0];
-    setPreview(null);
-    setFileError(null);
-    if (!f) return;
-    try {
-      const parsed: unknown = JSON.parse(await readText(f));
-      setFile(parsed);
-      dryRun.mutate(parsed);
-    } catch {
-      setFile(null);
-      setFileError(d.importInvalid);
-    }
-    event.target.value = "";
-  }
-
-  const unavailable = (exportMut.error && isUnavailable(exportMut.error)) || (dryRun.error && isUnavailable(dryRun.error));
-
-  return (
-    <Card className="space-y-4 p-5 sm:p-6">
-      <div>
-        <h2 className="text-2xl">{d.title}</h2>
-        <p className="text-sm text-muted">{d.help}</p>
-      </div>
-      <div className="flex flex-wrap gap-3">
-        <Button loading={exportMut.isPending} icon={<Download aria-hidden className="size-4" />} onClick={() => exportMut.mutate()}>{exportMut.isPending ? d.exporting : d.export}</Button>
-        <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-line-strong bg-surface px-4 text-sm font-semibold hover:bg-surface-2 focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-(--focus)">
-          <Upload aria-hidden className="size-4" />
-          {d.importLabel}
-          <input type="file" accept="application/json,.json" className="sr-only" onChange={onFile} />
-        </label>
-      </div>
-      <p className="text-sm text-muted">{d.importHint}</p>
-      {unavailable ? <FeatureUnavailable><p className="mt-1 font-semibold">{d.unavailableTitle}</p></FeatureUnavailable> : null}
-      {fileError ? <Callout tone="bad" urgent>{fileError}</Callout> : null}
-      {(exportMut.error && !isUnavailable(exportMut.error)) ? <ErrorMessage error={exportMut.error} /> : null}
-      {(dryRun.error && !isUnavailable(dryRun.error)) ? <ErrorMessage error={dryRun.error} /> : null}
-      {dryRun.isPending ? <Skeleton className="h-16" /> : null}
-      {preview ? (
-        <div className="space-y-3 rounded-2xl border border-line bg-surface-2/50 p-4" aria-live="polite">
-          <h3 className="text-xl">{d.previewTitle}</h3>
-          <p className="text-sm font-semibold">{d.creates(preview.creates.length)} · {d.updates(preview.updates.length)} · {d.conflicts(preview.conflicts.length)}</p>
-          {preview.creates.length + preview.updates.length === 0 ? <p className="text-sm text-muted">{d.nothing}</p> : null}
-          <ul className="font-mono text-sm break-all">
-            {preview.creates.map((h) => <li key={`c-${h}`}>+ {h}</li>)}
-            {preview.updates.map((h) => <li key={`u-${h}`}>~ {h}</li>)}
-          </ul>
-          {preview.conflicts.length > 0 ? (
-            <Callout tone="warn" title={d.conflictsTitle}>
-              <ul className="space-y-0.5">{preview.conflicts.map((c) => <li key={c.hostname}><span className="font-mono">{c.hostname}</span>: {c.reason}</li>)}</ul>
-            </Callout>
-          ) : null}
-          {apply.error ? <ErrorMessage error={apply.error} /> : null}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" loading={apply.isPending} disabled={preview.creates.length + preview.updates.length === 0} onClick={() => apply.mutate()}>{d.apply}</Button>
-            <Button onClick={() => { setPreview(null); setFile(null); }}>{d.cancel}</Button>
-          </div>
-        </div>
-      ) : null}
     </Card>
   );
 }

@@ -18,6 +18,7 @@ interface Zone {
   id: string;
   name: string;
   status: string | null;
+  domainId: string | null;
   configured: boolean;
   enabled: boolean;
   proxyBase: string;
@@ -49,8 +50,8 @@ describe("GET /api/zones", () => {
     expect(res.status).toBe(200);
     expect(await json(res)).toEqual({
       zones: [
-        { id: Z1, name: "a.org", status: "pending", configured: false, enabled: false, proxyBase: "proxy.a.org", defaultProxyBase: "proxy.a.org", routeCount: 0, ech: "off", echError: null, missing: false, updatedAt: null },
-        { id: Z2, name: "b.org", status: "active", configured: false, enabled: false, proxyBase: "proxy.b.org", defaultProxyBase: "proxy.b.org", routeCount: 0, ech: "on", echError: null, missing: false, updatedAt: null },
+        { id: Z1, name: "a.org", status: "pending", domainId: null, configured: false, enabled: false, proxyBase: "proxy.a.org", defaultProxyBase: "proxy.a.org", routeCount: 0, ech: "off", echError: null, missing: false, updatedAt: null },
+        { id: Z2, name: "b.org", status: "active", domainId: null, configured: false, enabled: false, proxyBase: "proxy.b.org", defaultProxyBase: "proxy.b.org", routeCount: 0, ech: "on", echError: null, missing: false, updatedAt: null },
       ],
     });
   });
@@ -67,6 +68,16 @@ describe("GET /api/zones", () => {
     const cf = fakeCloudflare({ zones: [{ id: Z1, name: "a.org" }] });
     const [zone] = await listZones(cf);
     expect(zone).toMatchObject({ configured: true, enabled: true, proxyBase: "a.org", routeCount: 2, updatedAt: "2026-01-01T00:00:00.000Z", missing: false });
+  });
+
+  it("exposes the stored domain row id as domainId (what POST /api/deployments needs), also for a missing zone", async () => {
+    await insertDomain("row-a", "a.org", Z1);
+    await insertDomain("row-gone", "gone.org", Z3);
+    const cf = fakeCloudflare({ zones: [{ id: Z1, name: "a.org" }, { id: Z2, name: "b.org" }] });
+    const zones = await listZones(cf);
+    expect(zones.map((z) => [z.name, z.domainId])).toEqual([["a.org", "row-a"], ["b.org", null], ["gone.org", "row-gone"]]);
+    // A configured zone's id is accepted by the create endpoint as `domainId`.
+    expect(zones[0]!.domainId).toBe("row-a");
   });
 
   it("reports zones that exist in D1 but not in Cloudflare as missing and never deletes them (E16)", async () => {

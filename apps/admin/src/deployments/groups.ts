@@ -53,7 +53,8 @@ const busy = () => new ApiError(409, "route_busy", "A route of this deployment i
 groupRoutes.get("/", async (c) => {
   const q = readQuery(c, deploymentListQuerySchema);
   const { results } = await c.env.DB.prepare(`${ROUTE_SELECT} ORDER BY r.created_at DESC, r.deployment_group, r.kind, r.hostname LIMIT ${MAX_LIST_ROWS}`).all<RouteRow>();
-  const ech = q.ech ? await readEchByZone(cf(c), results.map((r) => r.zone_id)) : new Map<string, boolean | null>();
+  // No deployments, nothing to read: the list also works before Cloudflare is configured (fresh install, local development).
+  const ech = q.ech && results.length > 0 ? await readEchByZone(cf(c), results.map((r) => r.zone_id)) : new Map<string, boolean | null>();
   const body: DeploymentListResponse = { deployments: splitGroups(results).map((rows) => toDeploymentDto(rows, ech)) };
   return c.json(body);
 });

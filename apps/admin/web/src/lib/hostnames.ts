@@ -1,5 +1,5 @@
 import { MAX_HOSTNAME_LENGTH, SITE_SUFFIX, isValidHostname, isValidLabel, buildHostnamePair } from "@convex-relay/shared";
-import type { RouteDto, RouteStatus } from "../api/types";
+import type { RouteStatus, RouteView } from "../api/types";
 
 export type NameProblem = "empty" | "invalid_label" | "too_long" | "invalid_base";
 export type HostnamePreview =
@@ -24,8 +24,8 @@ export function previewHostnames(rawName: string, base: string | null, includeSi
 
 /** One address of a deployment: its main route plus (optionally) its `.site` partner. */
 export interface HostnameEntry {
-  cloud: RouteDto;
-  site: RouteDto | null;
+  cloud: RouteView;
+  site: RouteView | null;
   isPrimary: boolean;
 }
 
@@ -34,11 +34,17 @@ function siteHostFor(cloudHost: string): string {
   return `${label}${SITE_SUFFIX}.${rest.join(".")}`;
 }
 
+/** The other half of an address pair: `<name>.<base>` <-> `<name>-site.<base>`. */
+export function partnerHostname(hostname: string, kind: "cloud" | "site"): string {
+  const [label, ...rest] = hostname.split(".");
+  return kind === "cloud" ? `${label}${SITE_SUFFIX}.${rest.join(".")}` : `${(label ?? "").replace(/-site$/, "")}.${rest.join(".")}`;
+}
+
 /** Collapse a deployment's routes into address pairs. The primary comes first, then oldest first. */
-export function groupHostnames(routes: RouteDto[]): HostnameEntry[] {
+export function groupHostnames(routes: RouteView[]): HostnameEntry[] {
   const sites = new Map(routes.filter((r) => r.kind === "site").map((r) => [r.hostname, r]));
   const clouds = routes.filter((r) => r.kind === "cloud");
-  const entries = clouds.map((cloud) => ({ cloud, site: sites.get(siteHostFor(cloud.hostname)) ?? null, isPrimary: cloud.isPrimary === true }));
+  const entries = clouds.map((cloud) => ({ cloud, site: sites.get(siteHostFor(cloud.hostname)) ?? null, isPrimary: cloud.isPrimary }));
   // If the API did not mark a primary, the oldest address is treated as primary.
   if (entries.length > 0 && !entries.some((e) => e.isPrimary)) {
     const oldest = [...entries].sort((a, b) => a.cloud.createdAt.localeCompare(b.cloud.createdAt))[0]!;
@@ -69,13 +75,21 @@ export function worstStatus(statuses: RouteStatus[]): RouteStatus {
   return order.find((s) => statuses.includes(s)) ?? "active";
 }
 
-/** Deployment name inside a target URL, e.g. `calm-otter-456` from `https://calm-otter-456.convex.cloud`. */
-export function deploymentName(targetUrl: string): string {
+/** Deployment name inside a route's target, e.g. `calm-otter-456` from `https://calm-otter-456.convex.cloud`. */
+export function deploymentName(target: string): string {
   try {
-    return new URL(targetUrl).hostname.split(".")[0] ?? targetUrl;
+    return new URL(target).hostname.split(".")[0] ?? target;
   } catch {
-    return targetUrl;
+    return target;
   }
+}
+
+/**
+ * The version token the API wants for edits of a whole deployment (E14): the newest `updatedAt` of its routes.
+ * The server computes the same value (`DeploymentDto.updatedAt`); this is for screens that only hold routes.
+ */
+export function deploymentVersion(routes: RouteView[]): string {
+  return routes.reduce((newest, r) => (r.updatedAt > newest ? r.updatedAt : newest), "");
 }
 
 /** The part of a DNS record name to type in a "Host" field that expects only the subdomain. */

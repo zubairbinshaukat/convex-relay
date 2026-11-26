@@ -42,6 +42,8 @@ export interface ZoneSummary {
   name: string;
   /** Cloudflare zone status (`active`, `pending`, ...); `null` for zones Cloudflare no longer returns. */
   status: string | null;
+  /** Id of the D1 `domains` row: send it as `domainId` to `POST /api/deployments`. `null` until the zone is configured. */
+  domainId: string | null;
   /** A D1 `domains` row exists for this zone. */
   configured: boolean;
   enabled: boolean;

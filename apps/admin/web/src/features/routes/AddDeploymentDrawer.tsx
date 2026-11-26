@@ -2,10 +2,11 @@ import { parseDeploymentInput } from "@convex-relay/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ArrowRight, Globe, Lock } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { ApiError, isRateLimited } from "../../api/client";
+import { ApiError, hasCode, isRateLimited } from "../../api/client";
+import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
 import { useInvalidateRoutes, useRouteDetail, useRoutes } from "../../api/queries";
-import type { DeploymentCreateResponse } from "../../api/types";
+import type { CheckView, DeploymentCreateResponse } from "../../api/types";
 import { envLines, previewHostnames, type NameProblem } from "../../lib/hostnames";
 import { useDebounced } from "../../lib/hooks";
 import type { LocationApi } from "../../lib/location";
@@ -135,8 +136,10 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
     onError: (e) => {
       const err = e instanceof ApiError ? e : null;
       setServerError(err);
-      if (err?.code === "hostname_taken" || err?.code === "dns_record_exists" || err?.code === "invalid_hostname") patch({ step: 1 });
-      if (err?.code === "target_unreachable") patch({ step: 2, saveAnyway: false });
+      // Name problems send the owner back to the name; target problems to the target.
+      if (hasCode(err, ERR.hostnameTaken) || hasCode(err, ERR.dnsRecordExists) || hasCode(err, ERR.invalidName) || hasCode(err, ERR.hostnameTooLong)) patch({ step: 1 });
+      if (hasCode(err, ERR.targetUnreachable)) patch({ step: 2, saveAnyway: false });
+      if (hasCode(err, ERR.invalidTarget)) patch({ step: 2 });
     },
   });
 
@@ -384,7 +387,7 @@ function ServerError({ error, previewHost, onOpenExisting }: { error: ApiError; 
       <Callout tone="bad" urgent title={S.routes.add.createFailed}>
         <p className="font-semibold">{error.message}</p>
         <p>{isRateLimited(error) ? S.common.rateLimited(error.retryAfter) : error.hint}</p>
-        {error.code === "hostname_taken" && previewHost ? (
+        {error.code === ERR.hostnameTaken && previewHost ? (
           <Button size="sm" className="mt-2" onClick={() => onOpenExisting(previewHost)}>{S.routes.add.openExisting}</Button>
         ) : null}
       </Callout>
@@ -397,11 +400,11 @@ function Progress({ created }: { created: DeploymentCreateResponse }) {
   const first = created.routes[0]!;
   const detail = useRouteDetail(first.id);
   const route = detail.data?.route ?? first;
-  const checks = detail.data?.checks ?? [
-    { key: "hostname" as const, state: "pending" as const, at: null, detail: null },
-    { key: "certificate" as const, state: "pending" as const, at: null, detail: null },
-    { key: "ech" as const, state: "unknown" as const, at: null, detail: null },
-    { key: "relay" as const, state: "pending" as const, at: null, detail: null },
+  const checks: CheckView[] = detail.data?.checks ?? [
+    { key: "registered", state: "ok", at: null, detail: null },
+    { key: "custom_domain", state: "pending", at: null, detail: null },
+    { key: "relay", state: "pending", at: null, detail: null },
+    { key: "ech", state: "unknown", at: null, detail: null },
   ];
   const done = route.status === "active";
   const site = created.routes.find((r) => r.kind === "site");
@@ -424,6 +427,7 @@ function Progress({ created }: { created: DeploymentCreateResponse }) {
       )}
       <HealthChecklist checks={checks} label={S.routes.detail.healthTitle} />
       <p className="text-sm text-muted">{created.note}</p>
+      {created.warnings.map((w) => <Callout key={w.code} tone="warn">{w.message}</Callout>)}
       {detail.isError ? <ErrorMessage error={detail.error} onRetry={() => void detail.refetch()} /> : null}
       <CopyBlock label={S.routes.detail.envFor("Vite")} value={lines.vite} hint={S.routes.detail.envHint} />
       {!done ? <p className="text-sm text-muted">{S.routes.status[route.status].explain}</p> : null}

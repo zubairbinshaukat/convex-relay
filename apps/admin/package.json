@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "pnpm --filter @convex-relay/admin-web run build && wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply relay_db --local",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

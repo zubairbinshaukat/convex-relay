@@ -63,5 +63,8 @@ const CF_STATUS: Record<CfApiError["code"], number> = {
 export function toApiError(error: unknown): unknown {
   if (!(error instanceof CfApiError)) return error;
   const body = error.toApiError();
-  return new ApiError(CF_STATUS[error.code], body.code, body.message, body.hint);
+  // `not_found` is reserved for "this path does not exist on the admin" (a feature of a later version: clients show
+  // "not available yet"). A Cloudflare 404 that reaches the client is a different thing and must not look like that.
+  const code = body.code === "not_found" ? "cloudflare_not_found" : body.code;
+  return new ApiError(CF_STATUS[error.code], code, body.message, body.hint);
 }

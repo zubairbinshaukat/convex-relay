@@ -5,7 +5,8 @@
 import { QueryClient, useQuery, useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { api } from "./endpoints";
 import { isRetriable, isUnauthenticated } from "./client";
-import type { RouteDetail, RouteDto, RouteStatus } from "./types";
+import { fetchRouteDetail, fetchRoutes } from "./loaders";
+import type { RouteStatus } from "./types";
 import { useRef } from "react";
 
 export const qk = {
@@ -86,7 +87,7 @@ export function useRoutes() {
   const interval = usePendingInterval();
   return useQuery({
     queryKey: qk.routes,
-    queryFn: ({ signal }) => api.routes.list(signal),
+    queryFn: ({ signal }) => fetchRoutes(signal),
     staleTime: STALE.status,
     refetchOnWindowFocus: true,
     refetchInterval: (query) => interval(query.state.data?.routes),
@@ -97,13 +98,13 @@ export function useRouteDetail(id: string | null) {
   const interval = usePendingInterval();
   return useQuery({
     queryKey: qk.route(id ?? ""),
-    queryFn: ({ signal }) => api.routes.get(id ?? "", signal),
+    queryFn: ({ signal }) => fetchRouteDetail(id ?? "", signal),
     enabled: id !== null,
     staleTime: STALE.status,
     refetchOnWindowFocus: true,
     refetchInterval: (query) => {
-      const data: RouteDetail | undefined = query.state.data;
-      return interval(data ? [data.route, ...data.siblings].map((r: RouteDto) => ({ id: r.id, status: r.status })) : undefined);
+      const data = query.state.data;
+      return interval(data ? [data.route, ...data.siblings].map((r) => ({ id: r.id, status: r.status })) : undefined);
     },
   });
 }

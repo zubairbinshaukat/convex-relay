@@ -34,7 +34,8 @@ Switching between mock and real needs no UI change: the UI only talks to `src/ap
 
 ```
 src/
-  api/        typed client (client.ts), endpoints, Zod schemas (types.ts), query keys, polling and stale times (queries.ts)
+  api/        typed client (client.ts), endpoints (endpoints.ts, shared Zod schemas), view types and planned-feature schemas (types.ts),
+              multi-call reads (loaders.ts, views.ts), the error codes the UI maps (codes.ts), query keys and polling (queries.ts)
   mock/       in-browser demo API (server.ts) and its installer
   strings/    every user-facing string, by area (English only; one typed dictionary)
   features/   auth, routes (list, add drawer, detail, aliases), domains, activity, settings, guide, shell
@@ -54,33 +55,31 @@ e2e/          Playwright: critical flows, WCAG check (axe), screenshots
 
 - **One page.** Sections (`#routes`, `#domains`, `#activity`, `#settings`) are anchors. Drawers and modals are also hash routes: `#add`, `#add/<domainId>`, `#route/<id>`, `#guide/<routeId>`. A top nav on desktop, a bottom tab bar on phones.
 - **401 = back to login.** Any protected call answering 401 clears the query cache and shows the login screen, never stale data. Add-an-app drafts (no secrets) are kept in `localStorage` and restored after signing in again.
-- **404 `not_found` = "not available in this version yet"** for endpoints that ship later (aliases, external domains, export/import).
-- **Polling (E8).** Routes that are provisioning or waiting for a certificate or DNS are re-fetched every 15 s for 10 minutes, then every 5 minutes, paused while the tab is hidden. No timeout for waiting on DNS (E9).
-- **Conflicts (E14).** Saves send the `updatedAt` last seen; a 409 `conflict` keeps the form as typed and offers a reload.
+- **404 `not_found` = "not available in this version yet"** for endpoints that ship later (today: external domains).
+- **Polling (E8).** Routes that are provisioning or waiting for a certificate or DNS are checked and re-fetched every 15 s for 10 minutes, then every 5 minutes, paused while the tab is hidden. No timeout for waiting on DNS (E9).
+- **Conflicts (E14).** Saves send the `updatedAt` last seen (the deployment's for target, label and primary, the route's for pausing); a 409 `conflict` keeps the form as typed and offers a reload.
 - **Security.** No `dangerouslySetInnerHTML`; the QR code is drawn as SVG from the module matrix; no tokens or secrets in storage; the CSP in `public/_headers` is "own origin only" and the build needs no inline script or style; fonts are bundled (Fraunces variable) plus system stacks; no third-party requests (the DNS "check" links only open when clicked).
 
-## API contract the dashboard expects
+## API contract
 
-Endpoints that exist today use the shapes in `@convex-relay/shared` and `apps/admin/README.md`. For the ones still being built, the dashboard parses (Zod, `src/api/types.ts`) exactly these shapes; the mock implements them:
+There is one description of the wire format: the response interfaces and Zod schemas in `@convex-relay/shared` (`packages/shared/src/api.ts`, `auth.ts`, `responses.ts`). `src/api/endpoints.ts` parses every live response with them, the demo server (`src/mock`) builds every answer with them (and throws when a field is missing or unknown), and `apps/admin/test/contract.test.ts` runs this app's own client code (`src/api/*`) against the real Worker. `apps/admin/README.md` documents each endpoint.
 
-| Endpoint | Request | Response |
-|---|---|---|
-| `GET /api/routes` | | `{ routes: Route[] }` |
-| `GET /api/routes/:id` | | `{ route, domain, siblings: Route[], checks: Check[], dnsRecords? }` |
-| `PATCH /api/routes/:id` | `{ target?, projectLabel?, enabled?, expectedUpdatedAt }` | `{ route, note? }`; 409 `conflict` on a stale `expectedUpdatedAt` |
-| `DELETE /api/routes/:id` | | `{ deleted: string[], reminder?: DnsRecord[] }` |
-| `POST /api/routes/:id/check` | | same as `GET /api/routes/:id` |
-| `POST /api/deployments` | `{ domainId, name, target, includeSite, projectLabel?, saveAnyway? }` | `{ group, routes: Route[], note }` |
-| `POST /api/deployments/:group/hostnames` | `{ domainId, name }` | same as create |
-| `DELETE /api/deployments/:group/hostnames/:hostname` | `{ newPrimary? }` | `{ deleted, reminder? }`; 409 `last_hostname`, 409 `primary_required` |
-| `PATCH /api/deployments/:group/primary` | `{ hostname }` | `{ ok: true }` |
-| `GET/POST /api/external-domains`, `DELETE /api/external-domains/:id` | `{ name, hostZoneId }` | `{ domains[], hostZoneSetup? }`, `{ domain }` |
-| `GET /api/export`, `POST /api/import[?dryRun=1]` | export file | `{ version: 1, exportedAt, domains, routes }`, `{ dryRun, creates, updates, conflicts }` |
+What the screens combine (`src/api/loaders.ts`, `views.ts`):
 
-`Route` = `{ id, domainId, domainName, mode: "cloudflare"|"external", deploymentGroup, projectLabel, hostname, kind: "cloud"|"site", targetUrl, enabled, status, statusDetail, lastCheckedAt, isPrimary?, lastSeenAt?, createdAt, updatedAt }`. `Check` = `{ key: "hostname"|"dns"|"certificate"|"ech"|"relay", state: "ok"|"pending"|"failed"|"unknown", at, detail }`. `DnsRecord` = `{ id, purpose: "traffic"|"cert"|"ownership", type: "CNAME"|"TXT", name, value, status: "pending"|"verified"|"error" }`. Zone entries may carry an optional `domainId`; the dashboard falls back to the zone id when sending `domainId`.
+| Screen | Calls |
+|---|---|
+| Apps list | `GET /api/deployments?ech=0` (hostnames, primary, version token), then one `POST /api/routes/:id/check` for each route that is still `pending_cert` / `pending_dns` (the server never promotes a route by itself; the check does), then the list again |
+| App details | `POST /api/routes/:id/check` + `GET /api/routes/:id` + `GET /api/deployments/:group`; pending routes repeat all three every 15 s |
+| Add an app | `GET /api/zones` (`domainId` of the chosen domain), `POST /api/probe`, `POST /api/deployments` |
+| Edit target / label | `PATCH /api/deployments/:group` with the deployment's `updatedAt`; 409 `conflict`, 422 `target_unreachable` (then "Save anyway") |
+| Pause / resume an address | `PATCH /api/routes/:id` for its main route and its `.site` route, each with its own `updatedAt` |
+| Addresses | `POST .../hostnames`, `PATCH .../primary` (version token of the deployment), `DELETE .../hostnames/:name` (`newPrimary` when removing the primary) |
+| Delete an app | `DELETE /api/deployments/:group`; 502 `deployment_delete_incomplete` lists what is left, send it again |
+| Export / import | `GET /api/export`, `POST /api/import?dryRun=1`, then `POST /api/import[?cursor=N]` in a loop until `nextCursor` is `null` |
 
-Error bodies are always `{ error: { code, message, hint } }`; the dashboard shows `message` and `hint` and branches on `code` (`hostname_taken`, `dns_record_exists`, `target_unreachable`, `conflict`, `last_hostname`, `primary_required`, `rate_limited`, `missing_permission`, `unauthenticated`, `not_found`).
+`src/api/codes.ts` lists every error code the UI gives a meaning of its own (a step, a field, a special message); the contract test checks that each one is a code the Worker can emit. Everything else is shown with the API's own `message` and `hint`. Error bodies are always `{ error: { code, message, hint, details? } }`. `404 not_found` means "this path does not exist on the server" (a feature of a later version); a deleted route, deployment or hostname is `route_not_found`, `deployment_not_found` or `hostname_not_found`, and a Cloudflare 404 is `cloudflare_not_found`.
 
+Only external domains (`/api/external-domains`, DNS record cards on a route, the "records to remove" reminder) are **planned** and described in `src/api/types.ts` as optional extensions; the real server answers 404 `not_found` and the UI shows "not available in this version yet". The demo server implements them so the guide can be shown. `lastSeen` (when the relay last served an address, E25) is `null` on the real server; the demo server fills it in.
 ## Provider guide content
 
 `src/guide/providers.ts` holds the per-provider steps for the "Connect your own domain" guide. Each entry has `lastVerified`, a `verification` level (`verified`, `partial`, `generic`) and a `note` for anything that could not be confirmed. Rules for editing it are in [CONTRIBUTING.md](../../../CONTRIBUTING.md).

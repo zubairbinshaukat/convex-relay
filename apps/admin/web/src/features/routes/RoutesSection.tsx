@@ -3,7 +3,7 @@ import { ClipboardCopy, Link2, Plus, RefreshCw, Search, Star, Trash2 } from "luc
 import { useMemo, useState } from "react";
 import { api } from "../../api/endpoints";
 import { useInvalidateRoutes, useRoutes } from "../../api/queries";
-import type { RouteDto, RouteStatus } from "../../api/types";
+import type { RouteStatus, RouteView } from "../../api/types";
 import { copyText } from "../../lib/clipboard";
 import { deploymentName, worstStatus } from "../../lib/hostnames";
 import type { LocationApi } from "../../lib/location";
@@ -41,7 +41,7 @@ export function RoutesSection({ nav }: { nav: LocationApi }) {
   const [query, setQuery] = useState("");
   const [domain, setDomain] = useState(ALL);
   const [status, setStatus] = useState<string>(ALL);
-  const [toDelete, setToDelete] = useState<RouteDto | null>(null);
+  const [toDelete, setToDelete] = useState<RouteView | null>(null);
 
   const all = useMemo(() => routes.data?.routes ?? [], [routes.data]);
   const domains = useMemo(() => [...new Set(all.map((r) => r.domainName))].sort(), [all]);
@@ -49,7 +49,7 @@ export function RoutesSection({ nav }: { nav: LocationApi }) {
 
   const filtered = all.filter((r) => {
     const q = query.trim().toLowerCase();
-    if (q && !`${r.hostname} ${r.projectLabel ?? ""} ${r.targetUrl}`.toLowerCase().includes(q)) return false;
+    if (q && !`${r.hostname} ${r.projectLabel ?? ""} ${r.target}`.toLowerCase().includes(q)) return false;
     if (domain !== ALL && r.domainName !== domain) return false;
     if (status !== ALL && r.status !== status) return false;
     return true;
@@ -57,7 +57,7 @@ export function RoutesSection({ nav }: { nav: LocationApi }) {
 
   // One card per app (deployment group); the most urgent apps come first.
   const apps = useMemo(() => {
-    const map = new Map<string, RouteDto[]>();
+    const map = new Map<string, RouteView[]>();
     for (const r of filtered) map.set(r.deploymentGroup, [...(map.get(r.deploymentGroup) ?? []), r]);
     return [...map.entries()]
       .map(([group, rows]) => ({ group, rows, worst: worstStatus(rows.map((r) => r.status)) }))
@@ -153,7 +153,7 @@ export function RoutesSection({ nav }: { nav: LocationApi }) {
   );
 }
 
-function titleOf(rows: RouteDto[]): string {
+function titleOf(rows: RouteView[]): string {
   const label = rows.find((r) => r.projectLabel)?.projectLabel;
   if (label) return label;
   const primary = rows.find((r) => r.isPrimary && r.kind === "cloud") ?? rows[0]!;
@@ -234,16 +234,16 @@ function FirstAppEmpty({ onAdd }: { onAdd: () => void }) {
   );
 }
 
-function AppCard({ rows, worst, echByDomain, onDelete }: { rows: RouteDto[]; worst: RouteStatus; echByDomain: Map<string, boolean>; onDelete: (r: RouteDto) => void }) {
+function AppCard({ rows, worst, echByDomain, onDelete }: { rows: RouteView[]; worst: RouteStatus; echByDomain: Map<string, boolean>; onDelete: (r: RouteView) => void }) {
   const title = titleOf(rows);
-  const target = deploymentName(rows[0]!.targetUrl);
+  const target = deploymentName(rows[0]!.target);
   const summary = summaryOf(worst);
   const addresses = rows.filter((r) => r.kind === "cloud").length || rows.length;
   const seen = rows.map((r) => r.lastSeenAt).filter((x): x is string => !!x).sort().pop();
   const checked = rows.map((r) => r.lastCheckedAt).filter((x): x is string => !!x).sort().pop();
   const sorted = [...rows].sort((a, b) => {
-    const base = (r: RouteDto) => r.hostname.replace(/^([^.]+?)-site\./, "$1.");
-    return Number(b.isPrimary === true) - Number(a.isPrimary === true) || base(a).localeCompare(base(b)) || (a.kind === "cloud" ? -1 : 1);
+    const base = (r: RouteView) => r.hostname.replace(/^([^.]+?)-site\./, "$1.");
+    return Number(b.isPrimary) - Number(a.isPrimary) || base(a).localeCompare(base(b)) || (a.kind === "cloud" ? -1 : 1);
   });
   const c = S.routes.card;
 
@@ -278,7 +278,7 @@ function AppCard({ rows, worst, echByDomain, onDelete }: { rows: RouteDto[]; wor
 
       <ul className="mt-2 flex-1 divide-y divide-line px-5">
         {sorted.map((r) => (
-          <RouteRow key={r.id} route={r} echOn={r.mode === "cloudflare" && echByDomain.get(r.domainName) === true} onDelete={() => onDelete(r)} />
+          <RouteRow key={r.id} route={r} echOn={echByDomain.get(r.domainName) === true} onDelete={() => onDelete(r)} />
         ))}
       </ul>
       <p className="border-t border-line px-5 py-2.5 text-xs text-muted">{checked ? S.routes.checkedAt(timeAgo(checked)) : S.routes.neverChecked}</p>
@@ -286,7 +286,7 @@ function AppCard({ rows, worst, echByDomain, onDelete }: { rows: RouteDto[]; wor
   );
 }
 
-function RouteRow({ route, echOn, onDelete }: { route: RouteDto; echOn: boolean; onDelete: () => void }) {
+function RouteRow({ route, echOn, onDelete }: { route: RouteView; echOn: boolean; onDelete: () => void }) {
   const toast = useToast();
   const invalidate = useInvalidateRoutes();
   const check = useMutation({

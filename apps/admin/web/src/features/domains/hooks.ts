@@ -6,7 +6,9 @@ import type { ZoneSummary } from "../../api/types";
 import { S } from "../../strings";
 import { useToast } from "../../ui/Toast";
 
-export type Zone = ZoneSummary & { domainId?: string };
+export type Zone = ZoneSummary;
+/** A zone with a stored `domains` row: the only kind an app can be put on. */
+export type ConfiguredZone = Zone & { domainId: string };
 
 /** A domain the owner can put apps on: an enabled Cloudflare zone or an external domain. */
 export interface DomainChoice {
@@ -22,7 +24,7 @@ export function useZoneList() {
   const q = useZones();
   const zones: Zone[] = q.data?.zones ?? [];
   const echOn = zones.filter((z) => z.enabled && !z.missing && z.ech === "on");
-  const usable = zones.filter((z) => z.enabled && !z.missing);
+  const usable = zones.filter((z): z is ConfiguredZone => z.enabled && !z.missing && z.domainId !== null);
   return { ...q, zones, usable, echOn };
 }
 

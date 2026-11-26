@@ -106,6 +106,7 @@ zoneRoutes.get("/", async (c) => {
       id: zone.id,
       name: zone.name,
       status: zone.status,
+      domainId: row?.id ?? null,
       configured: row !== undefined,
       enabled: row ? row.enabled === 1 : false,
       proxyBase: row?.proxy_base ?? defaultProxyBase(zone.name),

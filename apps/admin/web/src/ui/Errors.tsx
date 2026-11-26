@@ -1,6 +1,7 @@
 import { CloudOff, RefreshCw, TriangleAlert } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { ApiError, isRateLimited, isUnavailable } from "../api/client";
+import { ERR } from "../api/codes";
 import { S } from "../strings";
 import { Button } from "./Button";
 import { Callout, EmptyState } from "./primitives";
@@ -13,14 +14,17 @@ export function ErrorMessage({ error, onRetry, title }: { error: unknown; onRetr
   const api = error instanceof ApiError ? error : null;
   const message = api?.message ?? S.common.somethingWrong;
   const hint = isRateLimited(api) ? S.common.rateLimited(api?.retryAfter ?? null) : (api?.hint ?? S.common.tryAgainHint);
+  // The admin runs but has no Cloudflare token or account id yet (fresh install, local development): say so plainly.
+  const notConfigured = api?.code === ERR.serverMisconfigured;
+  const heading = notConfigured ? S.common.notConfiguredTitle : (title ?? message);
   return (
     <Callout
-      tone="bad"
+      tone={notConfigured ? "warn" : "bad"}
       urgent
-      title={title ?? message}
+      title={heading}
       actions={onRetry ? <Button size="sm" icon={<RefreshCw aria-hidden className="size-4" />} onClick={onRetry}>{S.common.retry}</Button> : undefined}
     >
-      {title ? <p>{message}</p> : null}
+      {heading !== message ? <p>{message}</p> : null}
       <p>{hint}</p>
     </Callout>
   );

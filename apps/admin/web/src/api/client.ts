@@ -1,5 +1,6 @@
 import { apiErrorBodySchema } from "@convex-relay/shared";
 import type { ZodType } from "zod";
+import { ERR, GONE_CODES } from "./codes";
 
 /** Thrown for every failed API call. Components show `message` and `hint`; logic branches on `code`/`status`. */
 export class ApiError extends Error {
@@ -8,28 +9,47 @@ export class ApiError extends Error {
   readonly hint: string;
   /** Seconds, from the Retry-After header (429). */
   readonly retryAfter: number | null;
+  /** Machine-readable extras of the error body, e.g. `candidates` (primary_required) or `routes` (deployment_delete_incomplete). */
+  readonly details: Record<string, unknown> | undefined;
 
-  constructor(status: number, code: string, message: string, hint: string, retryAfter: number | null = null) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    hint: string,
+    retryAfter: number | null = null,
+    details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.hint = hint;
     this.retryAfter = retryAfter;
+    this.details = details;
   }
 }
 
 /** The API (or this version of it) does not have this endpoint: show an "not available yet" state, never crash. */
 export function isUnavailable(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 404 && error.code === "not_found";
+  return error instanceof ApiError && error.status === 404 && error.code === ERR.notFound;
+}
+
+/** The route, deployment or hostname was deleted elsewhere. */
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && GONE_CODES.includes(error.code);
+}
+
+export function hasCode(error: unknown, code: string): error is ApiError {
+  return error instanceof ApiError && error.code === code;
 }
 
 export function isUnauthenticated(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401 && error.code === "unauthenticated";
+  return error instanceof ApiError && error.status === 401 && error.code === ERR.unauthenticated;
 }
 
 export function isConflict(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409 && error.code === "conflict";
+  return error instanceof ApiError && error.status === 409 && error.code === ERR.conflict;
 }
 
 export function isRateLimited(error: unknown): boolean {
@@ -38,7 +58,8 @@ export function isRateLimited(error: unknown): boolean {
 
 /** Network failures and 5xx are worth retrying (for GET only); everything else is a definitive answer. */
 export function isRetriable(error: unknown): boolean {
-  return error instanceof ApiError && (error.code === "network_error" || error.status >= 500);
+  // A server that says it is not configured stays that way: retrying only delays the explanation.
+  return error instanceof ApiError && error.code !== ERR.serverMisconfigured && (error.code === "network_error" || error.status >= 500);
 }
 
 // --- global 401 handling (E19): any protected call that answers 401 sends the user back to the login screen. ---
@@ -74,7 +95,8 @@ function buildUrl(path: string, query: RequestOptions<unknown>["query"]): string
 export async function request<T>(path: string, options: RequestOptions<T> = {}): Promise<T> {
   const method = options.method ?? "GET";
   const headers: Record<string, string> = { Accept: "application/json" };
-  const init: RequestInit = { method, headers, credentials: "same-origin", signal: options.signal ?? null };
+  // `credentials` is a browser option; the Worker's own typings (used when the contract tests import this file) lack it.
+  const init: RequestInit & { credentials?: "same-origin" } = { method, headers, credentials: "same-origin", signal: options.signal ?? null };
   if (method !== "GET") {
     // The API requires a JSON content type on every state-changing call (CSRF guard); the browser adds Origin itself.
     headers["Content-Type"] = "application/json";
@@ -109,10 +131,17 @@ export async function request<T>(path: string, options: RequestOptions<T> = {}):
     const retryHeader = Number(response.headers.get("retry-after"));
     const retryAfter = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : null;
     const error = parsed.success
-      ? new ApiError(response.status, parsed.data.error.code, parsed.data.error.message, parsed.data.error.hint, retryAfter)
+      ? new ApiError(
+          response.status,
+          parsed.data.error.code,
+          parsed.data.error.message,
+          parsed.data.error.hint,
+          retryAfter,
+          parsed.data.error.details,
+        )
       : new ApiError(
           response.status,
-          response.status === 404 ? "not_found" : "http_error",
+          response.status === 404 ? ERR.notFound : "http_error",
           `The server answered with an error (${response.status}).`,
           "Try again in a moment.",
           retryAfter,

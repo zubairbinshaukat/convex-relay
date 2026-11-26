@@ -5,6 +5,7 @@ import {
   setupStartRequestSchema,
   type AuthStatusResponse,
   type LoginRequest,
+  type LoginResponse,
   type SetupFinishResponse,
   type SetupStartResponse,
 } from "@convex-relay/shared";
@@ -341,7 +342,8 @@ authRoutes.post("/login", async (c) => {
   });
 
   setSessionCookie(c, token);
-  return c.json({ username: admin.username, sessionExpiresAt: expiresAt, recoveryCodesRemaining });
+  const response: LoginResponse = { username: admin.username, sessionExpiresAt: expiresAt, recoveryCodesRemaining };
+  return c.json(response);
 });
 
 // ---------------------------------------------------------------------------

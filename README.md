@@ -270,7 +270,8 @@ Secrets live only in Cloudflare (`wrangler secret put`) or in the git-ignored `a
 | `pnpm db:migrate` | apply migrations to the **local** simulated D1 only |
 | `pnpm admin:reset` | clear the admin account and sessions (local by default; `--remote` for the real database, asks you to confirm) |
 | `pnpm test` | all unit and component tests (Cloudflare and Convex are always mocked) |
-| `pnpm test:e2e` | Playwright flows against the demo API |
+| `pnpm test:web` | dashboard component tests only |
+| `pnpm test:e2e` | Playwright flows against the demo API (first run: `pnpm --filter @convex-relay/admin-web exec playwright install chromium`) |
 | `pnpm typecheck` | type-check every package |
 
 </details>
@@ -344,6 +345,8 @@ pnpm dev:admin               # API (and the built dashboard) on http://localhost
 pnpm dev:web                 # dashboard with hot reload on http://localhost:5173, /api proxied to 8787
 ```
 
+This uses a local simulated D1 and KV only. Setup, sign-in, the health page and the activity log work as they do in production; the screens that talk to Cloudflare (domains, adding apps, checks) say **Cloudflare is not connected yet** until you put a real `CF_API_TOKEN` and `CF_ACCOUNT_ID` in `apps/admin/.dev.vars`. To start over locally: `pnpm admin:reset`.
+
 More detail in [apps/admin/web/README.md](apps/admin/web/README.md).
 
 ## Troubleshooting
@@ -412,15 +415,15 @@ For the one-click flow, yes: the domain's DNS must be in your Cloudflare account
 | Milestone | Scope | Status |
 |---|---|---|
 | M1 Relay core | relay Worker, HTTP and WebSocket forwarding, target allow-list | done |
-| M2 Admin API and D1 | built-in login, sessions, zones, ECH, health, probe, audit, routes and deployments | in progress (routes and deployments endpoints are being finished) |
-| M3 Dashboard | single-page dashboard, add-an-app flow, route details, aliases, domains, activity, settings, guide UI | done on this branch, runs against a demo API until the remaining endpoints land |
-| M4 Polish (v1.0) | export and import, final README, mobile polish | planned |
+| M2 Admin API and D1 | built-in login, sessions, zones, ECH, health, probe, audit, routes, deployments, aliases, primary hostname, export and import | done (tested against the dashboard's own client, see [apps/admin/README.md](apps/admin/README.md)) |
+| M3 Dashboard | single-page dashboard, add-an-app flow, route details, aliases, domains, activity, settings, guide UI | done; runs against the real admin API, or against a built-in demo API with the same response shapes |
+| M4 Polish (v1.0) | final README, mobile polish, deployment checklist | in progress |
 | M5 External domains (v1.1) | domains managed at other providers via Cloudflare for SaaS | planned (guide UI already built) |
 | M6 Health checks (v1.1) | scheduled checks and email alerts | planned |
 | M7 v2 | roles and multi-user, Node/Docker relay adapter | planned |
 | Later | passkey sign-in as an optional second option | planned, milestone not fixed |
 
-Parts of the dashboard that need an endpoint the admin does not have yet (aliases, external domains, export and import) show a clear "not available in this version yet" message instead of failing.
+Parts of the dashboard that need an endpoint the admin does not have yet (today: external domains) show a clear "not available in this version yet" message instead of failing.
 
 ## Contributing
 

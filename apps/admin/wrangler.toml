@@ -11,7 +11,7 @@ preview_urls = false
 CF_ACCOUNT_ID = "REPLACE_ME"
 # Name of the relay Worker that custom domains are attached to (apps/relay/wrangler.toml `name`).
 RELAY_WORKER_NAME = "relay"
-# REPLACE_ME: hostname the admin is served on, no scheme, e.g. "proxy.rulebox.org".
+# REPLACE_ME: hostname the admin is served on, no scheme, e.g. "proxy.example.com".
 # The Origin header of every state-changing request must equal https://<ADMIN_HOST> (S6).
 ADMIN_HOST = "REPLACE_ME"
 

@@ -51,7 +51,7 @@ export function createApp(overrides: Partial<Deps> = {}): Hono<AppEnv> {
   });
 
   app.notFound(() => {
-    throw new ApiError(404, "not_found", "Not found.", "Check the path. The admin UI is not built yet; this Worker serves /api only.");
+    throw new ApiError(404, "not_found", "Not found.", "Check the path. This Worker answers /api; every other path is the dashboard (built with `pnpm build:web`).");
   });
 
   app.onError((error, c) => {

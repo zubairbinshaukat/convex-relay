@@ -1,8 +1,16 @@
 /**
- * In-repo mock of the admin API. It implements every endpoint the dashboard uses, including the
- * failure cases (E1-E25), so the UI can be developed, demoed and tested without a backend or a
- * Cloudflare account. It speaks through the same `fetch` interface as the real API: install it with
- * `installMock()` (browser, VITE_MOCK=1) or pass `server.fetch` to `vi.stubGlobal("fetch", ...)` in tests.
+ * In-repo mock of the admin API: every endpoint the dashboard uses, with the failure cases of the PRD (E1-E25),
+ * so the UI can be developed, demoed and tested without a backend or a Cloudflare account. It speaks through
+ * the same `fetch` interface as the real API: install it with `installMock()` (browser, VITE_MOCK=1) or pass
+ * `server.fetch` to `vi.stubGlobal("fetch", ...)` in tests.
+ *
+ * It answers with EXACTLY the shapes of the real API. Every successful answer is run through the schema of
+ * `@convex-relay/shared` (`parseExact`: unknown or missing fields throw), the same schemas the dashboard parses
+ * live responses with and the Worker's contract tests check the real handlers against. The mock also follows
+ * the real rules that shape the UI: a route only leaves `pending_cert` when a check runs, `expectedUpdatedAt`
+ * tokens are required for edits (409 `conflict`), error codes and details are the real ones.
+ * Two things go beyond the real API because the real API does not have them yet (see api/types.ts):
+ * external domains with DNS record cards, and `lastSeen` (E25, always `null` on the real server).
  *
  * Magic inputs for demos and tests:
  *   login: user `demo`, password `demo-password-123`, code `123456` or recovery code `ABCD-EFGH-JKLM-NPQR`
@@ -13,14 +21,64 @@
  *   deployment `*-000`   -> probe fails (E6); creating it needs saveAnyway
  */
 import {
+  MAX_ALIASES_PER_DEPLOYMENT,
+  PROPAGATION_NOTE,
   auditQuerySchema,
+  authStatusSchema,
+  buildEnvLines,
   buildHostnamePair,
   convexUrls,
+  deploymentCreateResponseSchema,
+  deploymentDetailResponseSchema,
+  deploymentListResponseSchema,
+  deploymentPatchResponseSchema,
+  auditListResponseSchema,
+  echOffResponseSchema,
+  exportDocumentSchema,
+  healthResponseSchema,
+  hostnameAddResponseSchema,
+  importApplyResponseSchema,
+  importDocumentSchema,
+  importDryRunResponseSchema,
   isValidHostname,
+  loginResponseSchema,
+  meResponseSchema,
+  okResponseSchema,
   parseDeploymentInput,
+  parseExact,
+  primaryPatchResponseSchema,
+  probeResponseSchema,
+  routeCheckResponseSchema,
+  routePatchResponseSchema,
+  setupFinishResponseSchema,
+  setupStartResponseSchema,
+  zoneListResponseSchema,
+  zonePatchResponseSchema,
 } from "@convex-relay/shared";
-import type { AuditEntryDto, ZoneSummary } from "@convex-relay/shared";
-import type { DnsRecord, DnsRecordsCard, ExternalDomain, RouteDto, RouteStatus } from "../api/types";
+import type {
+  ApiWarning,
+  AuditEntryDto,
+  CheckItem,
+  DeploymentDto,
+  DeploymentHostnameDto,
+  ImportItem,
+  ImportResult,
+  RouteDto,
+  RouteStatus,
+  ZoneSummary,
+} from "@convex-relay/shared";
+import type { ZodType } from "zod";
+import { worstStatus } from "../lib/hostnames";
+import {
+  deploymentDeleteWireSchema,
+  externalDomainCreateSchema,
+  externalDomainListSchema,
+  hostnameRemoveWireSchema,
+  routeDetailWireSchema,
+  type DnsRecord,
+  type DnsRecordsCard,
+  type ExternalDomain,
+} from "../api/types";
 
 export type Scenario = "demo" | "setup" | "fresh";
 
@@ -28,7 +86,7 @@ export interface MockOptions {
   scenario?: Scenario;
   /** Artificial latency per request, in ms. 0 in tests. */
   latency?: number;
-  /** Seconds a new Mode A route stays in `pending_cert` before it turns active. */
+  /** Seconds a new Mode A route waits for its certificate: the first check after that makes it `active`. */
   certSeconds?: number;
   /** Where to persist state (browser: sessionStorage so a reload keeps the demo). Omit in tests. */
   storage?: Storage | undefined;
@@ -56,10 +114,15 @@ interface MockZone {
   updatedAt: string | null;
 }
 
+/** A stored route: the API's `RouteDto` plus what only the mock needs. */
 interface MockRoute extends RouteDto {
-  /** ms epoch when the Cloudflare resource was created; status is derived from the age. */
+  /** The route belongs to the primary hostname of its deployment (set on its main and its `.site` route). */
+  isPrimary: boolean;
+  /** E25: when the relay last served this hostname (the real API reports `lastSeen: null`). */
+  lastSeenAt: string | null;
+  /** ms epoch when the Cloudflare resource was created: a certificate needs `certSeconds` from here. */
   provisionedAtMs: number;
-  /** For Mode B: how many status checks happened (records verify as this grows). */
+  /** For external domains: how many checks happened (records verify as this grows). */
   polls: number;
   /** Seeded routes can be pinned to a status. */
   pinned?: RouteStatus;
@@ -120,15 +183,16 @@ function seed(scenario: Scenario, nowMs: number): MockState {
 
   const route = (
     n: number,
-    over: Partial<MockRoute> & Pick<MockRoute, "hostname" | "kind" | "targetUrl" | "domainName" | "deploymentGroup" | "domainId">,
+    over: Partial<MockRoute> & Pick<MockRoute, "hostname" | "kind" | "target" | "domainName" | "deploymentGroup" | "domainId">,
   ): MockRoute => ({
     id: `rt-${n}`,
-    mode: "cloudflare",
     projectLabel: null,
     enabled: true,
     status: "active",
     statusDetail: null,
     lastCheckedAt: iso(nowMs - 12 * 60_000),
+    cfResourceType: "workers_domain",
+    cfResourceId: `wd-${n}`,
     isPrimary: false,
     lastSeenAt: iso(nowMs - 2 * 60_000),
     createdAt: iso(nowMs - 30 * hour),
@@ -140,28 +204,28 @@ function seed(scenario: Scenario, nowMs: number): MockState {
   });
   state.routes = [
     // A storefront with two addresses: the primary one and an alias on a second domain.
-    route(1, { hostname: "shop.proxy.example.com", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
-    route(2, { hostname: "shop-site.proxy.example.com", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
+    route(1, { hostname: "shop.proxy.example.com", kind: "cloud", target: "https://calm-otter-456.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
+    route(2, { hostname: "shop-site.proxy.example.com", kind: "site", target: "https://calm-otter-456.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
     // An alias of the same deployment on a domain whose ECH is on (E10, E24).
-    route(3, { hostname: "shop.relay.example.net", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example.net", domainId: "dom-net", deploymentGroup: "grp-shop", projectLabel: "Storefront", lastSeenAt: iso(nowMs - 26 * hour) }),
-    route(4, { hostname: "shop-site.relay.example.net", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example.net", domainId: "dom-net", deploymentGroup: "grp-shop", projectLabel: "Storefront" }),
-    // Still getting its certificate: becomes active a few seconds after the demo starts.
-    route(5, { hostname: "chat.proxy.example.com", kind: "cloud", targetUrl: "https://happy-animal-123.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-chat", projectLabel: "Team chat", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
-    route(6, { hostname: "chat-site.proxy.example.com", kind: "site", targetUrl: "https://happy-animal-123.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-chat", projectLabel: "Team chat", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
+    route(3, { hostname: "shop.relay.example.net", kind: "cloud", target: "https://calm-otter-456.convex.cloud", domainName: "example.net", domainId: "dom-net", deploymentGroup: "grp-shop", projectLabel: "Storefront", lastSeenAt: iso(nowMs - 26 * hour) }),
+    route(4, { hostname: "shop-site.relay.example.net", kind: "site", target: "https://calm-otter-456.convex.site", domainName: "example.net", domainId: "dom-net", deploymentGroup: "grp-shop", projectLabel: "Storefront" }),
+    // Still getting its certificate: the first check after the demo has run for `certSeconds` makes it active.
+    route(5, { hostname: "chat.proxy.example.com", kind: "cloud", target: "https://happy-animal-123.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-chat", projectLabel: "Team chat", isPrimary: true, status: "pending_cert", provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), updatedAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
+    route(6, { hostname: "chat-site.proxy.example.com", kind: "site", target: "https://happy-animal-123.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-chat", projectLabel: "Team chat", isPrimary: true, status: "pending_cert", provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), updatedAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
     // A healthy app without a webhook address.
-    route(9, { hostname: "notes.proxy.example.com", kind: "cloud", targetUrl: "https://gentle-lark-318.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-notes", projectLabel: "Notes", isPrimary: true, lastSeenAt: iso(nowMs - 40 * 60_000) }),
+    route(9, { hostname: "notes.proxy.example.com", kind: "cloud", target: "https://gentle-lark-318.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-notes", projectLabel: "Notes", isPrimary: true, lastSeenAt: iso(nowMs - 40 * 60_000) }),
     // A broken one (E7 left an error behind).
-    route(7, { hostname: "habits.proxy.example.com", kind: "cloud", targetUrl: "https://quiet-otter-007.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-habits", projectLabel: "Habit tracker", isPrimary: true, pinned: "error", status: "error", statusDetail: "The Cloudflare hostname could not be attached. Delete this route and add it again.", lastSeenAt: null }),
-    route(8, { hostname: "booking.proxy.example.com", kind: "cloud", targetUrl: "https://brave-fox-042.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-booking", projectLabel: "Booking page", isPrimary: true, enabled: false, pinned: "disabled", status: "disabled", lastSeenAt: null }),
+    route(7, { hostname: "habits.proxy.example.com", kind: "cloud", target: "https://quiet-otter-007.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-habits", projectLabel: "Habit tracker", isPrimary: true, pinned: "error", status: "error", statusDetail: "The Cloudflare hostname could not be attached. Delete this route and add it again.", lastSeenAt: null }),
+    route(8, { hostname: "booking.proxy.example.com", kind: "cloud", target: "https://brave-fox-042.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-booking", projectLabel: "Booking page", isPrimary: true, enabled: false, pinned: "disabled", status: "disabled", statusDetail: "Paused by you (was active).", lastSeenAt: null }),
   ];
-  // Enough history to exercise "Load more" (page size 20).
+  // Enough history to exercise "Load more" (page size 20). Actions are the ones the real API writes.
   const actions: [string, string | null, "ok" | "error", string | null][] = [
     ["auth.login", "demo", "ok", "totp"],
-    ["route.create", "shop.proxy.example.com", "ok", null],
+    ["deployment.create", "shop.proxy.example.com", "ok", null],
     ["zone.ech_off", "example.com", "ok", null],
-    ["zone.update", "example.com", "ok", "enabled"],
-    ["route.update", "shop.proxy.example.com", "ok", "target"],
-    ["route.create", "habits.proxy.example.com", "error", "cloudflare_error"],
+    ["zone.update", "example.com", "ok", "updated enabled=true"],
+    ["deployment.update", "shop.proxy.example.com", "ok", null],
+    ["deployment.create", "habits.proxy.example.com", "error", "cloudflare_error"],
     ["auth.login", null, "error", "bad_code"],
   ];
   for (let i = 0; i < 46; i += 1) {
@@ -191,10 +255,19 @@ class HttpError {
     readonly message: string,
     readonly hint: string,
     readonly headers: Record<string, string> = {},
+    readonly details?: Record<string, unknown>,
   ) {}
 }
-const fail = (status: number, code: string, message: string, hint: string, headers?: Record<string, string>) =>
-  new HttpError(status, code, message, hint, headers);
+const fail = (status: number, code: string, message: string, hint: string, headers?: Record<string, string>, details?: Record<string, unknown>) =>
+  new HttpError(status, code, message, hint, headers, details);
+
+/** A handler answer with a status other than 200. */
+class Reply {
+  constructor(
+    readonly status: number,
+    readonly body: unknown,
+  ) {}
+}
 
 export interface MockServer {
   fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -208,8 +281,13 @@ export interface MockServer {
     verifyAllRecords: () => void;
     lockLogin: (seconds?: number) => void;
     failNext: (status: number, code: string) => void;
+    /** The next deployment delete leaves its `.site` route behind: 502 `deployment_delete_incomplete` (a second delete finishes). */
+    failNextDelete: () => void;
   };
 }
+
+const SITE_SUFFIX = "-site";
+const MAX_IMPORT_UNITS = 40;
 
 export function createMockServer(options: MockOptions = {}): MockServer {
   const now = options.now ?? (() => Date.now());
@@ -218,6 +296,8 @@ export function createMockServer(options: MockOptions = {}): MockServer {
   let scenario: Scenario = options.scenario ?? "demo";
   let state = load() ?? seed(scenario, now());
   let forcedFailure: { status: number; code: string } | null = null;
+  let failDelete = false;
+  let lastStamp = 0;
 
   function load(): MockState | null {
     try {
@@ -235,6 +315,11 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     }
   }
 
+  /** A strictly increasing timestamp: every write gets a new `updatedAt`, as on the real server. */
+  const stamp = () => {
+    lastStamp = Math.max(now(), lastStamp + 1);
+    return iso(lastStamp);
+  };
   const nextId = (prefix: string) => `${prefix}-${state.seq++}`;
   const log = (action: string, subject: string | null, result: "ok" | "error" = "ok", detail: string | null = null, actor = state.admin?.username ?? "anonymous") => {
     state.audit.unshift({ id: state.nextAuditId++, at: iso(now()), actor, action, subject, result, detail });
@@ -242,9 +327,8 @@ export function createMockServer(options: MockOptions = {}): MockServer {
 
   // --- derived state -------------------------------------------------------
 
-  function externalFor(route: RouteDto): ExternalDomain | undefined {
-    return state.external.find((d) => d.id === route.domainId);
-  }
+  const externalFor = (route: { domainId: string }): ExternalDomain | undefined => state.external.find((d) => d.id === route.domainId);
+  const zoneFor = (route: { domainId: string }): MockZone | undefined => state.zones.find((z) => z.domainId === route.domainId);
 
   function dnsCard(route: MockRoute): DnsRecordsCard | null {
     const ext = externalFor(route);
@@ -272,169 +356,243 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     };
   }
 
-  function statusOf(route: MockRoute): { status: RouteStatus; detail: string | null } {
+  /** What a check finds out about a route (only `check` stores it: the server never promotes a route by itself). */
+  function evaluate(route: MockRoute): { status: RouteStatus; detail: string | null } {
     if (route.pinned) return { status: route.pinned, detail: route.statusDetail };
-    if (!route.enabled) return { status: "disabled", detail: null };
+    if (!route.enabled) return { status: "disabled", detail: route.statusDetail };
     if (externalFor(route)) {
       const card = dnsCard(route)!;
-      const allVerified = card.records.every((r) => r.status === "verified");
-      if (!allVerified) return { status: "pending_dns", detail: "Waiting for the DNS records to appear at your DNS provider." };
+      if (!card.records.every((r) => r.status === "verified")) return { status: "pending_dns", detail: "Waiting for the DNS records to appear at your DNS provider." };
       return route.polls >= 7 ? { status: "active", detail: null } : { status: "pending_cert", detail: null };
     }
-    const age = now() - route.provisionedAtMs;
-    if (age < 2_000) return { status: "provisioning", detail: null };
-    if (age < certMs) return { status: "pending_cert", detail: null };
+    if (route.status === "pending_cert" && now() - route.provisionedAtMs < certMs) return { status: "pending_cert", detail: null };
     return { status: "active", detail: null };
   }
 
-  function view(route: MockRoute): RouteDto {
-    const { status, detail } = statusOf(route);
-    const { provisionedAtMs: _p, polls: _n, pinned: _pin, checkedMs: _c, ...dto } = route;
-    return { ...dto, status, statusDetail: detail };
+  const view = (route: MockRoute): RouteDto => ({
+    id: route.id,
+    hostname: route.hostname,
+    kind: route.kind,
+    target: route.target,
+    enabled: route.enabled,
+    status: route.status,
+    statusDetail: route.statusDetail,
+    lastCheckedAt: route.lastCheckedAt,
+    projectLabel: route.projectLabel,
+    deploymentGroup: route.deploymentGroup,
+    domainId: route.domainId,
+    domainName: route.domainName,
+    cfResourceType: route.cfResourceType,
+    cfResourceId: route.cfResourceId,
+    createdAt: route.createdAt,
+    updatedAt: route.updatedAt,
+  });
+
+  function partnerHost(r: { hostname: string; kind: "cloud" | "site" }): string {
+    // `<name>.<base>` <-> `<name>-site.<base>`
+    const [label, ...rest] = r.hostname.split(".");
+    return r.kind === "cloud" ? `${label}${SITE_SUFFIX}.${rest.join(".")}` : `${label!.replace(/-site$/, "")}.${rest.join(".")}`;
   }
 
-  function zoneFor(route: RouteDto): MockZone | undefined {
-    return state.zones.find((z) => z.domainId === route.domainId);
-  }
+  const groupRows = (group: string) => state.routes.filter((r) => r.deploymentGroup === group);
+  const version = (rows: MockRoute[]) => rows.reduce((newest, r) => (r.updatedAt > newest ? r.updatedAt : newest), "");
 
-  function domainInfo(route: RouteDto) {
-    const ext = externalFor(route);
-    if (ext) return { id: ext.id, name: ext.name, mode: "external" as const, proxyBase: ext.proxyBase, enabled: true, ech: null };
-    const z = zoneFor(route);
-    return { id: route.domainId, name: route.domainName, mode: "cloudflare" as const, proxyBase: z?.proxyBase ?? `proxy.${route.domainName}`, enabled: z?.enabled ?? true, ech: z?.ech ?? null };
-  }
-
-  function checksFor(route: MockRoute) {
-    const { status } = statusOf(route);
-    const ext = externalFor(route);
-    const stamp = route.checkedMs ? iso(route.checkedMs) : null;
-    const z = zoneFor(route);
-    const items = [
-      { key: "hostname" as const, state: status === "error" ? ("failed" as const) : status === "provisioning" ? ("pending" as const) : ("ok" as const), at: stamp, detail: status === "error" ? route.statusDetail : null },
-      ...(ext
-        ? [{ key: "dns" as const, state: status === "pending_dns" ? ("pending" as const) : ("ok" as const), at: stamp, detail: null }]
-        : []),
-      { key: "certificate" as const, state: status === "active" || status === "disabled" ? ("ok" as const) : status === "error" ? ("unknown" as const) : ("pending" as const), at: stamp, detail: null },
-      ...(!ext && z ? [{ key: "ech" as const, state: z.ech === "off" ? ("ok" as const) : ("failed" as const), at: stamp, detail: z.ech === "on" ? "ECH is on for this domain." : null }] : []),
-      { key: "relay" as const, state: status === "active" ? ("ok" as const) : status === "disabled" ? ("unknown" as const) : ("pending" as const), at: stamp, detail: null },
-    ];
-    return items;
-  }
-
-  function detailOf(route: MockRoute) {
-    const group = state.routes.filter((r) => r.deploymentGroup === route.deploymentGroup);
+  function deploymentDto(group: string, withEch: boolean): DeploymentDto {
+    const rows = groupRows(group);
+    const clouds = rows.filter((r) => r.kind === "cloud").sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.createdAt.localeCompare(b.createdAt));
+    const sites = new Map(rows.filter((r) => r.kind === "site").map((r) => [r.hostname, r]));
+    const paired = new Set<string>();
+    const hostnames: DeploymentHostnameDto[] = clouds.map((cloud) => {
+      const site = sites.get(partnerHost(cloud)) ?? null;
+      if (site) paired.add(site.id);
+      const zone = zoneFor(cloud);
+      return {
+        hostname: cloud.hostname,
+        primary: cloud.isPrimary,
+        domainId: cloud.domainId,
+        domainName: cloud.domainName,
+        status: worstStatus([cloud.status, ...(site ? [site.status] : [])]),
+        echOn: withEch && zone && !zone.missing ? zone.ech === "on" : null,
+        cloud: view(cloud),
+        site: site ? view(site) : null,
+        env: buildEnvLines(cloud.hostname, site?.hostname ?? null),
+      };
+    });
+    const primary = hostnames.find((h) => h.primary) ?? null;
+    const first = primary?.cloud ?? hostnames[0]?.cloud ?? null;
+    const warnings: ApiWarning[] = hostnames
+      .filter((h) => h.echOn === true)
+      .map((h) => ({ code: "ech_on", message: `ECH is on for ${h.domainName}. ${h.hostname} works, but some visitors may be blocked.` }));
+    const seen = Object.fromEntries(clouds.map((c) => [c.hostname, c.lastSeenAt]));
     return {
-      route: view(route),
-      domain: domainInfo(route),
-      siblings: group.filter((r) => r.id !== route.id).map(view),
-      checks: checksFor(route),
-      dnsRecords: dnsCard(route),
+      group,
+      projectLabel: rows.find((r) => r.projectLabel)?.projectLabel ?? null,
+      deployment: first ? (parseDeploymentInput(first.target) ?? null) : null,
+      targets: { cloud: first?.target ?? null, site: primary?.site?.target ?? null },
+      targetsConsistent: new Set(clouds.map((c) => c.target)).size <= 1,
+      primary: primary?.hostname ?? null,
+      status: worstStatus(rows.map((r) => r.status)),
+      hostnames,
+      unpaired: rows.filter((r) => r.kind === "site" && !paired.has(r.id)).map(view),
+      createdAt: rows.map((r) => r.createdAt).sort()[0] ?? iso(now()),
+      updatedAt: version(rows),
+      lastSeen: Object.values(seen).some(Boolean) ? seen : null,
+      warnings: withEch ? warnings : [],
     };
+  }
+
+  function domainInfo(route: MockRoute) {
+    const ext = externalFor(route);
+    if (ext) return { id: ext.id, name: ext.name, mode: "external", proxyBase: ext.proxyBase, enabled: true };
+    const z = zoneFor(route);
+    return { id: route.domainId, name: route.domainName, mode: "cloudflare", proxyBase: z?.proxyBase ?? `proxy.${route.domainName}`, enabled: z?.enabled ?? true };
+  }
+
+  function checkItems(route: MockRoute): CheckItem[] {
+    const at = iso(route.checkedMs ?? now());
+    const ext = externalFor(route);
+    const z = zoneFor(route);
+    const s = route.status;
+    const item = (id: CheckItem["id"], label: string, state: CheckItem["state"], detail: string | null): CheckItem => ({ id, label, state, detail, checkedAt: at });
+    return [
+      item("registered", "Registered in the admin database", "pass", null),
+      item(
+        "custom_domain",
+        "Cloudflare hostname attached",
+        s === "error" ? "fail" : s === "pending_dns" ? "fail" : "pass",
+        s === "error" ? route.statusDetail : s === "pending_dns" ? "The DNS records are not at your DNS provider yet." : null,
+      ),
+      item(
+        "relay",
+        "The relay answers on this hostname",
+        s === "active" ? "pass" : s === "disabled" || s === "error" ? "skipped" : "fail",
+        s === "pending_cert" ? "The secure connection is not ready yet." : s === "disabled" ? "Paused: the relay is not asked." : null,
+      ),
+      item("ech", "ECH is off for the domain", ext || !z ? "skipped" : z.ech === "off" ? "pass" : "warn", z?.ech === "on" ? "ECH is on for this domain." : null),
+    ];
   }
 
   // --- helpers -------------------------------------------------------------
 
+  const gone = (id: string) =>
+    fail(404, "route_not_found", `No route with id ${id}.`, "It may have been deleted. Reload the list.");
   const find = (id: string): MockRoute => {
     const r = state.routes.find((x) => x.id === id);
-    if (!r) throw fail(404, "not_found", "Route not found.", "It may have been deleted. Reload the list.");
+    if (!r) throw gone(id);
     return r;
   };
+  const groupOrThrow = (groupId: string): MockRoute[] => {
+    const rows = groupRows(groupId);
+    if (rows.length === 0) throw fail(404, "deployment_not_found", "No deployment with this id.", "It may have been deleted. Reload the list.");
+    return rows;
+  };
+  const staleDeployment = () => fail(409, "conflict", "This deployment was changed by someone else.", "Reload it and apply your change again.");
 
   const domainChoice = (domainId: string) => {
-    const z = state.zones.find((x) => x.domainId === domainId || x.id === domainId);
+    const z = state.zones.find((x) => x.domainId !== null && x.domainId === domainId);
     if (z) return { kind: "zone" as const, zone: z };
     const e = state.external.find((x) => x.id === domainId);
     if (e) return { kind: "external" as const, external: e };
-    throw fail(400, "unknown_domain", "That domain is not set up yet.", "Enable it under Domains first.");
+    throw fail(404, "domain_not_found", "That domain is not set up.", "Use a domain id from GET /api/zones (domainId) and enable it under Domains first.");
   };
+
+  function checkTarget(target: string, saveAnyway: boolean): string {
+    const deployment = parseDeploymentInput(target);
+    if (!deployment) throw fail(400, "invalid_target", "That is not a Convex address.", "Paste a deployment name or a https://<name>.convex.cloud or .convex.site URL.");
+    if (deployment.endsWith("-000") && !saveAnyway) {
+      throw fail(422, "target_unreachable", "This Convex deployment did not answer.", "Check the name, or save anyway if you will create it later.", undefined, { probes: [] });
+    }
+    return deployment;
+  }
 
   function createPair(
     group: string,
     domainId: string,
     name: string,
-    target: string,
+    deployment: string,
     includeSite: boolean,
     label: string | null,
     isPrimary: boolean,
-    saveAnyway: boolean,
-  ): MockRoute[] {
+  ): { created: MockRoute[]; warnings: ApiWarning[] } {
     const choice = domainChoice(domainId);
     if (choice.kind === "zone") {
-      if (choice.zone.missing) throw fail(409, "zone_missing", "This zone is no longer in your Cloudflare account.", "Add the domain back to Cloudflare or choose another domain.");
       if (!choice.zone.enabled) throw fail(409, "domain_disabled", "This domain is not enabled.", "Enable it under Domains first.");
+      if (choice.zone.missing) throw fail(409, "domain_missing", "This zone is no longer in your Cloudflare account.", "Add the domain back to Cloudflare or choose another domain.");
     }
     const base = choice.kind === "zone" ? choice.zone.proxyBase : choice.external.proxyBase;
     const domainName = choice.kind === "zone" ? choice.zone.name : choice.external.name;
-    const stableDomainId = choice.kind === "zone" ? (choice.zone.domainId ??= `dom-${choice.zone.id.slice(0, 8)}`) : choice.external.id;
-    if (choice.kind === "zone") choice.zone.updatedAt ??= iso(now());
-
-    const deployment = parseDeploymentInput(target);
-    if (!deployment) throw fail(400, "invalid_target", "That is not a Convex address.", "Paste a deployment name or a https://<name>.convex.cloud or .convex.site URL.");
-    if (deployment.endsWith("-000") && !saveAnyway) {
-      throw fail(422, "target_unreachable", "This Convex deployment did not answer.", "Check the name, or save anyway if you will create it later.");
-    }
+    const stableDomainId = choice.kind === "zone" ? choice.zone.domainId! : choice.external.id;
     if (name === "ratelimit") throw fail(429, "rate_limited", "Cloudflare is asking us to slow down.", "Wait a minute and try again.", { "retry-after": "30" });
     const pair = buildHostnamePair(name, base);
-    if (!pair.ok) throw fail(400, "invalid_hostname", "That name does not make a valid address.", "Use letters, digits and hyphens only.");
+    if (!pair.ok) {
+      throw pair.reason === "too_long"
+        ? fail(400, "hostname_too_long", "That address would be longer than 253 characters.", "Use a shorter name.")
+        : fail(400, "invalid_name", "That name does not make a valid address.", "Use 1-63 lowercase letters, digits or hyphens; it cannot start or end with a hyphen.");
+    }
     const wanted = includeSite ? [pair.cloud, pair.site] : [pair.cloud];
     for (const hostname of wanted) {
-      if (name === "taken" || state.routes.some((r) => r.hostname === hostname)) {
-        throw fail(409, "hostname_taken", `${hostname} is already used by another route.`, "Pick a different name, or open the existing route.");
+      const existing = state.routes.find((r) => r.hostname === hostname);
+      if (name === "taken" || existing) {
+        throw fail(409, "hostname_taken", `${hostname} is already used by another route.`, "Pick a different name, or open the existing route.", undefined, existing ? { existingRouteId: existing.id } : undefined);
       }
     }
     if (name === "dnsrecord") throw fail(409, "dns_record_exists", `${pair.cloud} already has a DNS record.`, "Delete that record in Cloudflare DNS, or pick another name.");
 
     const urls = convexUrls(deployment);
-    const t = now();
+    const t = stamp();
+    const external = choice.kind === "external";
     const make = (hostname: string, kind: "cloud" | "site"): MockRoute => ({
       id: nextId("rt"),
-      domainId: stableDomainId,
-      domainName,
-      mode: choice.kind === "zone" ? "cloudflare" : "external",
-      deploymentGroup: group,
-      projectLabel: label,
       hostname,
       kind,
-      targetUrl: kind === "cloud" ? urls.cloud : urls.site,
+      target: kind === "cloud" ? urls.cloud : urls.site,
       enabled: true,
-      status: "provisioning",
-      statusDetail: null,
+      status: external ? "pending_dns" : "pending_cert",
+      statusDetail: external ? "Waiting for the DNS records to appear at your DNS provider." : null,
       lastCheckedAt: null,
+      projectLabel: label,
+      deploymentGroup: group,
+      domainId: stableDomainId,
+      domainName,
+      cfResourceType: external ? "custom_hostname" : "workers_domain",
+      cfResourceId: nextId("cf"),
+      createdAt: t,
+      updatedAt: t,
       isPrimary,
       lastSeenAt: null,
-      createdAt: iso(t),
-      updatedAt: iso(t),
-      provisionedAtMs: t,
+      provisionedAtMs: now(),
       polls: 0,
       checkedMs: null,
     });
     const created = [make(pair.cloud, "cloud"), ...(includeSite ? [make(pair.site, "site")] : [])];
     state.routes.push(...created);
-    return created;
-  }
-
-  function groupOf(groupId: string): MockRoute[] {
-    const routes = state.routes.filter((r) => r.deploymentGroup === groupId);
-    if (routes.length === 0) throw fail(404, "not_found", "Deployment not found.", "It may have been deleted. Reload the list.");
-    return routes;
+    const warnings: ApiWarning[] =
+      choice.kind === "zone" && choice.zone.ech === "on"
+        ? [{ code: "ech_on", message: `ECH is on for ${choice.zone.name}. ${pair.cloud} works, but some visitors may be blocked. Turn it off with POST /api/zones/${choice.zone.id}/ech-off.` }]
+        : [];
+    return { created, warnings };
   }
 
   function reminderFor(routes: MockRoute[]): DnsRecord[] {
     return routes.flatMap((r) => dnsCard(r)?.records ?? []);
   }
 
+  const setPrimary = (group: MockRoute[], cloud: MockRoute) => {
+    for (const r of group) r.isPrimary = r.hostname === cloud.hostname || r.hostname === partnerHost(cloud);
+  };
+
   // --- router --------------------------------------------------------------
 
   type Ctx = { body: any; query: URLSearchParams; params: string[] };
-  type Handler = (c: Ctx) => unknown | Response;
-  const routes: [string, RegExp, boolean, Handler][] = [];
-  const on = (method: string, pattern: string, authed: boolean, handler: Handler) =>
-    routes.push([method, new RegExp(`^${pattern.replace(/:[a-zA-Z]+/g, "([^/]+)")}$`), authed, handler]);
+  type Handler = (c: Ctx) => unknown;
+  const routes: [string, RegExp, boolean, ZodType | null, Handler][] = [];
+  const on = (method: string, pattern: string, authed: boolean, schema: ZodType | null, handler: Handler) =>
+    routes.push([method, new RegExp(`^${pattern.replace(/:[a-zA-Z]+/g, "([^/]+)")}$`), authed, schema, handler]);
 
-  on("GET", "/api/auth/status", false, () => ({ setupRequired: state.admin === null, authMode: "password_totp" }));
+  on("GET", "/api/auth/status", false, authStatusSchema, () => ({ setupRequired: state.admin === null, authMode: "password_totp" }));
 
-  on("POST", "/api/auth/setup/start", false, ({ body }) => {
-    if (state.admin) throw fail(403, "setup_unavailable", "Setup is already complete.", "Setup only works while no admin exists. To start over, run `pnpm admin:reset`.");
+  on("POST", "/api/auth/setup/start", false, setupStartResponseSchema, ({ body }) => {
+    if (state.admin) throw fail(403, "setup_unavailable", "Setup is already complete.", "Setup only works while no admin exists. To start over, run `pnpm admin:reset` (see README).");
     if (body.setupToken !== DEMO.setupToken) throw fail(403, "invalid_setup_token", "Invalid setup token.", "Use the SETUP_TOKEN secret you set with wrangler.");
     if (typeof body.password !== "string" || body.password.length < 12) throw fail(400, "invalid_request", "password: Password must be at least 12 characters.", "Fix the request body and retry.");
     if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(String(body.username).toLowerCase())) throw fail(400, "invalid_request", "username: Username must be 3-64 characters: letters, digits, '.', '_' or '-'.", "Fix the request body and retry.");
@@ -447,8 +605,8 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     };
   });
 
-  on("POST", "/api/auth/setup/finish", false, ({ body }) => {
-    if (state.admin) throw fail(403, "setup_unavailable", "Setup is already complete.", "Setup only works while no admin exists.");
+  on("POST", "/api/auth/setup/finish", false, setupFinishResponseSchema, ({ body }) => {
+    if (state.admin) throw fail(403, "setup_unavailable", "Setup is already complete.", "Setup only works while no admin exists. To start over, run `pnpm admin:reset` (see README).");
     if (body.setupToken !== DEMO.setupToken) throw fail(403, "invalid_setup_token", "Invalid setup token.", "Use the SETUP_TOKEN secret you set with wrangler.");
     if (!state.setupTicket || body.ticket !== "mock-ticket") throw fail(400, "invalid_ticket", "Setup session is invalid or expired.", "Start setup again.");
     if (body.code !== DEMO.code) throw fail(400, "invalid_code", "That code is not valid.", "Check your authenticator app and try the current code.");
@@ -460,7 +618,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     return { recoveryCodes: words };
   });
 
-  on("POST", "/api/auth/login", false, ({ body }) => {
+  on("POST", "/api/auth/login", false, loginResponseSchema, ({ body }) => {
     const t = now();
     if (state.lockedUntil > t) {
       throw fail(429, "invalid_credentials", "Invalid username, password or code.", "Check your details and try again. After repeated failures login is locked for a while.", {
@@ -474,7 +632,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       (body.code === DEMO.code || body.recoveryCode?.toUpperCase().replace(/[\s-]/g, "") === DEMO.recoveryCode.replace(/-/g, ""));
     if (!ok) {
       state.failedLogins += 1;
-      log("auth.login", null, "error", "bad_credentials", "anonymous");
+      log("auth.login", null, "error", "bad_code", "anonymous");
       if (state.failedLogins >= 5) {
         state.failedLogins = 0;
         state.lockedUntil = t + 20_000;
@@ -488,19 +646,19 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     return { username: state.admin!.username, sessionExpiresAt: iso(t + 7 * 86_400_000), recoveryCodesRemaining: body.recoveryCode ? 9 : null };
   });
 
-  on("POST", "/api/auth/logout", true, () => {
+  on("POST", "/api/auth/logout", true, okResponseSchema, () => {
     log("auth.logout", state.admin?.username ?? null);
     state.session = false;
     return { ok: true };
   });
-  on("POST", "/api/auth/logout-all", true, () => {
-    log("auth.logout_all", state.admin?.username ?? null);
+  on("POST", "/api/auth/logout-all", true, okResponseSchema, () => {
+    log("auth.logout_all", state.admin?.username ?? null, "ok", "sessions=1");
     state.session = false;
     return { ok: true };
   });
-  on("GET", "/api/me", true, () => ({ username: state.admin?.username ?? "demo", sessionExpiresAt: iso(now() + 7 * 86_400_000) }));
+  on("GET", "/api/me", true, meResponseSchema, () => ({ username: state.admin?.username ?? "demo", sessionExpiresAt: iso(now() + 7 * 86_400_000) }));
 
-  on("GET", "/api/health", true, () => {
+  on("GET", "/api/health", true, healthResponseSchema, () => {
     const broken = scenario === "fresh";
     return {
       ok: !broken,
@@ -526,53 +684,54 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     };
   });
 
-  const zoneDto = (z: MockZone): ZoneSummary & { domainId?: string } => ({
+  const zoneDto = (z: MockZone): ZoneSummary => ({
     id: z.id,
     name: z.name,
     status: z.status,
+    domainId: z.domainId,
     configured: z.domainId !== null,
     enabled: z.enabled,
     proxyBase: z.proxyBase,
     defaultProxyBase: `proxy.${z.name}`,
-    routeCount: state.routes.filter((r) => r.domainId === z.domainId && z.domainId !== null && r.kind === "cloud").length,
+    routeCount: z.domainId === null ? 0 : state.routes.filter((r) => r.domainId === z.domainId).length,
     ech: z.missing ? null : z.ech,
-    echError: z.missing ? { code: "zone_missing", message: "The zone is no longer in this Cloudflare account.", hint: "Add it back to Cloudflare." } : null,
+    echError: z.missing ? { code: "ech_not_read", message: "The zone is no longer in this Cloudflare account.", hint: "Add it back to Cloudflare." } : null,
     missing: z.missing,
     updatedAt: z.updatedAt,
-    ...(z.domainId ? { domainId: z.domainId } : {}),
   });
 
-  on("GET", "/api/zones", true, () => ({ zones: state.zones.map(zoneDto) }));
-  on("PATCH", "/api/zones/:zoneId", true, ({ body, params }) => {
+  on("GET", "/api/zones", true, zoneListResponseSchema, () => ({ zones: state.zones.map(zoneDto) }));
+  on("PATCH", "/api/zones/:zoneId", true, zonePatchResponseSchema, ({ body, params }) => {
     const z = state.zones.find((x) => x.id === params[0]);
-    if (!z) throw fail(404, "not_found", "Zone not found.", "Reload the list.");
-    if ("expectedUpdatedAt" in body && body.expectedUpdatedAt !== z.updatedAt) throw fail(409, "conflict", "This changed elsewhere.", "Reload and try again.");
-    if (typeof body.enabled === "boolean") z.enabled = body.enabled;
+    if (!z) throw fail(404, "zone_not_found", "Cloudflare does not know this zone.", "Reload the zone list; zones removed from Cloudflare are shown as missing.");
+    if (typeof body.enabled !== "boolean" && typeof body.proxyBase !== "string") throw fail(400, "invalid_request", "Send `enabled`, `proxyBase` or both.", "Fix the request body and retry.");
+    if ("expectedUpdatedAt" in body && body.expectedUpdatedAt !== z.updatedAt) throw fail(409, "conflict", "This zone was changed by someone else.", "Reload the zone list and apply your change again.");
     if (typeof body.proxyBase === "string") {
       const v = body.proxyBase.trim().toLowerCase();
       if (v !== "" && (!isValidHostname(v) || !(v === z.name || v.endsWith(`.${z.name}`)))) {
-        throw fail(400, "invalid_request", `proxyBase: The address must be ${z.name} or end with .${z.name}.`, "Fix the request body and retry.");
+        throw fail(400, "invalid_proxy_base", `Proxy base must be ${z.name} or a subdomain of it.`, `Use proxy.${z.name}, another subdomain of ${z.name}, or leave it empty for ${z.name} itself.`);
       }
       z.proxyBase = v === "" ? z.name : v;
     }
+    if (typeof body.enabled === "boolean") z.enabled = body.enabled;
     z.domainId ??= `dom-${z.id.slice(0, 8)}`;
-    z.updatedAt = iso(now() + 1);
-    log("zone.update", z.name);
+    z.updatedAt = stamp();
+    log("zone.update", z.name, "ok", `updated enabled=${z.enabled} proxy_base=${z.proxyBase}`);
     return { zone: { id: z.id, name: z.name, enabled: z.enabled, proxyBase: z.proxyBase, updatedAt: z.updatedAt } };
   });
-  on("POST", "/api/zones/:zoneId/ech-off", true, ({ params }) => {
+  on("POST", "/api/zones/:zoneId/ech-off", true, echOffResponseSchema, ({ params }) => {
     const z = state.zones.find((x) => x.id === params[0]);
-    if (!z) throw fail(404, "not_found", "Zone not found.", "Reload the list.");
+    if (!z) throw fail(404, "zone_not_found", "Cloudflare does not know this zone.", "Reload the zone list.");
     if (scenario === "fresh") {
       log("zone.ech_off", z.name, "error", "missing_permission");
       throw fail(403, "missing_permission", "The API token cannot change zone settings.", "Add the permission Zone > Zone Settings > Edit to the token.");
     }
     z.ech = "off";
-    log("zone.ech_off", z.name);
+    log("zone.ech_off", z.name, "ok", "ech=off verified=true");
     return { zoneId: z.id, ech: "off", verified: true };
   });
 
-  on("POST", "/api/probe", true, ({ body }) => {
+  on("POST", "/api/probe", true, probeResponseSchema, ({ body }) => {
     const name = parseDeploymentInput(String(body.target ?? ""));
     if (!name) throw fail(400, "invalid_target", "That is not a Convex address.", "Paste a deployment name or a https://<name>.convex.cloud or .convex.site URL.");
     const urls = convexUrls(name);
@@ -581,102 +740,222 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     return { deployment: name, cloud: side(urls.cloud), site: side(urls.site) };
   });
 
-  on("GET", "/api/routes", true, () => ({ routes: state.routes.map(view) }));
-  on("GET", "/api/routes/:id", true, ({ params }) => {
+  // -- routes ---------------------------------------------------------------
+
+  on("GET", "/api/routes/:id", true, routeDetailWireSchema, ({ params }) => {
     const r = find(params[0]!);
-    r.polls += 1;
-    return detailOf(r);
-  });
-  on("POST", "/api/routes/:id/check", true, ({ params }) => {
-    const r = find(params[0]!);
-    r.polls += 1;
-    r.checkedMs = now();
-    r.lastCheckedAt = iso(r.checkedMs);
-    return detailOf(r);
-  });
-  on("PATCH", "/api/routes/:id", true, ({ params, body }) => {
-    const r = find(params[0]!);
-    if (body.expectedUpdatedAt !== r.updatedAt) throw fail(409, "conflict", "This route changed elsewhere.", "Reload to see the latest version, then apply your change again.");
-    if (typeof body.projectLabel !== "undefined") {
-      for (const g of state.routes.filter((x) => x.deploymentGroup === r.deploymentGroup)) g.projectLabel = body.projectLabel === "" ? null : body.projectLabel;
-    }
-    if (typeof body.enabled === "boolean") {
-      r.enabled = body.enabled;
-      const partner = state.routes.find((x) => x.deploymentGroup === r.deploymentGroup && x.id !== r.id && partnerHost(r) === x.hostname);
-      if (partner) partner.enabled = body.enabled;
-      if (r.pinned === "disabled" && body.enabled) delete r.pinned;
-      if (partner?.pinned === "disabled" && body.enabled) delete partner.pinned;
-    }
-    let note = "Saved. Live everywhere within about 60 seconds.";
-    if (typeof body.target === "string") {
-      const name = parseDeploymentInput(body.target);
-      if (!name) throw fail(400, "invalid_target", "That is not a Convex address.", "Paste a deployment name or a https://<name>.convex.cloud or .convex.site URL.");
-      const urls = convexUrls(name);
-      for (const g of state.routes.filter((x) => x.deploymentGroup === r.deploymentGroup)) {
-        g.targetUrl = g.kind === "cloud" ? urls.cloud : urls.site;
-        g.updatedAt = iso(now() + 1);
-      }
-      note = "Target updated for every hostname of this deployment. Live everywhere within about 60 seconds.";
-    }
-    r.updatedAt = iso(now() + 1);
-    log("route.update", r.hostname);
-    return { route: view(r), note };
-  });
-  on("DELETE", "/api/routes/:id", true, ({ params }) => {
-    const r = find(params[0]!);
-    const doomed = [r, ...state.routes.filter((x) => x.id !== r.id && x.deploymentGroup === r.deploymentGroup && partnerHost(r) === x.hostname)];
-    const reminder = reminderFor(doomed);
-    state.routes = state.routes.filter((x) => !doomed.includes(x));
-    log("route.delete", r.hostname);
-    return { deleted: doomed.map((d) => d.id), ...(reminder.length ? { reminder } : {}) };
+    const card = dnsCard(r);
+    const group = groupRows(r.deploymentGroup);
+    return {
+      route: view(r),
+      domain: domainInfo(r),
+      siblings: group.filter((x) => x.id !== r.id).map(view),
+      url: `https://${r.hostname}`,
+      // Like the real server: the first main and the first `.site` route of the whole deployment.
+      env: buildEnvLines(group.find((x) => x.kind === "cloud")?.hostname ?? null, group.find((x) => x.kind === "site")?.hostname ?? null),
+      ...(card ? { dnsRecords: card } : {}),
+    };
   });
 
-  on("POST", "/api/deployments", true, ({ body }) => {
+  on("POST", "/api/routes/:id/check", true, routeCheckResponseSchema, ({ params }) => {
+    const r = find(params[0]!);
+    if (r.status !== "provisioning" && r.status !== "disabled") {
+      r.polls += 1;
+      const next = evaluate(r);
+      if (next.status !== r.status) log("route.check", r.hostname, "ok", `${r.status} -> ${next.status}`);
+      r.status = next.status;
+      r.statusDetail = next.detail;
+    }
+    r.checkedMs = now();
+    r.lastCheckedAt = iso(r.checkedMs);
+    const z = zoneFor(r);
+    return {
+      route: view(r),
+      status: r.status,
+      statusDetail: r.statusDetail,
+      checkedAt: r.lastCheckedAt,
+      echOn: externalFor(r) || !z || z.missing ? null : z.ech === "on",
+      checks: checkItems(r),
+    };
+  });
+
+  on("PATCH", "/api/routes/:id", true, routePatchResponseSchema, ({ params, body }) => {
+    const r = find(params[0]!);
+    if (typeof body.expectedUpdatedAt !== "string" || typeof body.enabled !== "boolean") {
+      throw fail(400, "invalid_request", "Send `enabled` and `expectedUpdatedAt`.", "Fix the request body and retry.");
+    }
+    if (body.expectedUpdatedAt !== r.updatedAt) throw fail(409, "conflict", "This route was changed by someone else.", "Reload it and apply your change again.");
+    if (r.status === "provisioning") throw fail(409, "route_busy", "This route is still being created.", "Wait for it to finish, or delete it if it is stuck.");
+    if (body.enabled !== r.enabled) {
+      if (!body.enabled) {
+        r.statusDetail = `Paused by you (was ${r.status}).`;
+        r.status = "disabled";
+      } else {
+        const wasActive = /was active/.test(r.statusDetail ?? "");
+        r.status = r.pinned === "disabled" ? "active" : wasActive ? "active" : "pending_cert";
+        r.statusDetail = null;
+        if (r.pinned === "disabled") delete r.pinned;
+      }
+      r.enabled = body.enabled;
+    }
+    r.updatedAt = stamp();
+    log("route.update", r.hostname, "ok", `enabled=${r.enabled}`);
+    return { route: view(r), note: PROPAGATION_NOTE };
+  });
+
+  // -- deployments ----------------------------------------------------------
+
+  const groupIds = () => [...new Set(state.routes.map((r) => r.deploymentGroup))];
+
+  on("GET", "/api/deployments", true, deploymentListResponseSchema, ({ query }) => {
+    const withEch = query.get("ech") !== "0";
+    return {
+      deployments: groupIds()
+        .map((g) => deploymentDto(g, withEch))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    };
+  });
+  on("GET", "/api/deployments/:group", true, deploymentDetailResponseSchema, ({ params, query }) => {
+    groupOrThrow(params[0]!);
+    return { deployment: deploymentDto(params[0]!, query.get("ech") !== "0") };
+  });
+
+  on("POST", "/api/deployments", true, deploymentCreateResponseSchema, ({ body }) => {
+    if (typeof body.domainId !== "string" || typeof body.name !== "string" || typeof body.target !== "string") {
+      throw fail(400, "invalid_request", "Send `domainId`, `name` and `target`.", "Fix the request body and retry.");
+    }
     const group = nextId("grp");
-    const created = createPair(group, String(body.domainId), String(body.name ?? "").toLowerCase(), String(body.target ?? ""), body.includeSite !== false, body.projectLabel ? String(body.projectLabel) : null, true, body.saveAnyway === true);
-    log("route.create", created[0]!.hostname);
-    return { group, routes: created.map(view), note: "Created. Live everywhere within about 60 seconds." };
+    const deployment = checkTarget(body.target, body.saveAnyway === true);
+    const label = typeof body.projectLabel === "string" && body.projectLabel.trim() !== "" ? body.projectLabel.trim() : null;
+    const { created, warnings } = createPair(group, body.domainId, body.name.trim().toLowerCase(), deployment, body.includeSite !== false, label, true);
+    log("deployment.create", created[0]!.hostname);
+    return new Reply(201, { group, routes: created.map(view), warnings, note: PROPAGATION_NOTE });
   });
-  on("POST", "/api/deployments/:group/hostnames", true, ({ params, body }) => {
-    const existing = groupOf(params[0]!);
-    const targetUrl = existing.find((r) => r.kind === "cloud")?.targetUrl ?? existing[0]!.targetUrl;
-    const hasSite = existing.some((r) => r.kind === "site");
-    const created = createPair(params[0]!, String(body.domainId), String(body.name ?? "").toLowerCase(), targetUrl, hasSite, existing[0]!.projectLabel, false, false);
-    log("hostname.add", created[0]!.hostname);
-    return { group: params[0], routes: created.map(view), note: "Added. Live everywhere within about 60 seconds." };
+
+  on("PATCH", "/api/deployments/:group", true, deploymentPatchResponseSchema, ({ params, body, query }) => {
+    const rows = groupOrThrow(params[0]!);
+    if (typeof body.expectedUpdatedAt !== "string" || (body.target === undefined && body.projectLabel === undefined)) {
+      throw fail(400, "invalid_request", "Send at least one of `target` or `projectLabel`, and `expectedUpdatedAt`.", "Fix the request body and retry.");
+    }
+    if (body.expectedUpdatedAt !== version(rows)) throw staleDeployment();
+    const dryRun = query.get("dryRun") === "1";
+    const label = body.projectLabel === undefined ? undefined : typeof body.projectLabel === "string" && body.projectLabel.trim() !== "" ? body.projectLabel.trim() : null;
+    let urls: { cloud: string; site: string } | null = null;
+    const warnings: ApiWarning[] = [];
+    if (typeof body.target === "string") {
+      const parsed = parseDeploymentInput(body.target);
+      if (!parsed) throw fail(400, "invalid_target", "That is not a Convex address.", "Paste a deployment name or a https://<name>.convex.cloud or .convex.site URL.");
+      if (parsed.endsWith("-000")) {
+        if (!dryRun && body.saveAnyway !== true) throw fail(422, "target_unreachable", "This Convex deployment did not answer.", "Check the name, or send saveAnyway to continue.", undefined, { probes: [] });
+        warnings.push({ code: "target_unreachable", message: `${parsed} did not answer; saved anyway.` });
+      }
+      urls = convexUrls(parsed);
+    }
+    const affected = urls
+      ? rows.map((r) => ({ id: r.id, hostname: r.hostname, kind: r.kind, enabled: r.enabled, from: r.target, to: r.kind === "cloud" ? urls!.cloud : urls!.site }))
+      : [];
+    if (!dryRun) {
+      const t = stamp();
+      for (const r of rows) {
+        if (urls) r.target = r.kind === "cloud" ? urls.cloud : urls.site;
+        if (label !== undefined) r.projectLabel = label;
+        r.updatedAt = t;
+      }
+      log("deployment.update", rows.find((r) => r.kind === "cloud")?.hostname ?? rows[0]!.hostname);
+    }
+    return {
+      group: params[0]!,
+      dryRun,
+      affected,
+      projectLabel: label !== undefined ? label : (rows.find((r) => r.projectLabel)?.projectLabel ?? null),
+      updatedAt: dryRun ? version(rows) : version(groupRows(params[0]!)),
+      warnings,
+      note: dryRun ? null : PROPAGATION_NOTE,
+    };
   });
-  on("DELETE", "/api/deployments/:group/hostnames/:name", true, ({ params, body }) => {
-    const group = groupOf(params[0]!);
+
+  on("DELETE", "/api/deployments/:group", true, deploymentDeleteWireSchema, ({ params }) => {
+    const rows = groupOrThrow(params[0]!);
+    const results = rows.map((r) => ({ id: r.id, hostname: r.hostname, kind: r.kind, outcome: "deleted" as "deleted" | "error", stage: null as string | null, error: null as { code: string; message: string } | null }));
+    if (failDelete) {
+      failDelete = false;
+      const site = results.find((r) => r.kind === "site") ?? results[results.length - 1]!;
+      site.outcome = "error";
+      site.stage = "custom_domain";
+      site.error = { code: "cloudflare_error", message: "Cloudflare could not remove the hostname just now." };
+      const row = rows.find((r) => r.id === site.id)!;
+      row.status = "error";
+      row.statusDetail = "Delete stopped at the Cloudflare hostname. Delete again to finish.";
+      row.updatedAt = stamp();
+      state.routes = state.routes.filter((r) => r.deploymentGroup !== params[0] || r === row);
+      log("deployment.delete", rows[0]!.hostname, "error", "incomplete");
+      throw fail(502, "deployment_delete_incomplete", "Some routes of this deployment could not be removed.", "Send the same DELETE again; the routes that are gone are skipped.", undefined, { group: params[0], routes: results });
+    }
+    const reminder = reminderFor(rows);
+    state.routes = state.routes.filter((r) => r.deploymentGroup !== params[0]);
+    log("deployment.delete", rows[0]!.hostname);
+    return { deleted: true, group: params[0], routes: results, ...(reminder.length ? { reminder } : {}) };
+  });
+
+  on("POST", "/api/deployments/:group/hostnames", true, hostnameAddResponseSchema, ({ params, body }) => {
+    const rows = groupOrThrow(params[0]!);
+    if (typeof body.domainId !== "string" || typeof body.name !== "string") throw fail(400, "invalid_request", "Send `domainId` and `name`.", "Fix the request body and retry.");
+    if (rows.filter((r) => r.kind === "cloud").length >= MAX_ALIASES_PER_DEPLOYMENT) {
+      throw fail(409, "too_many_hostnames", `A deployment can have at most ${MAX_ALIASES_PER_DEPLOYMENT} hostnames.`, "Remove a hostname before adding another.");
+    }
+    const primary = rows.find((r) => r.kind === "cloud" && r.isPrimary) ?? rows.find((r) => r.kind === "cloud") ?? rows[0]!;
+    const hasSite = typeof body.includeSite === "boolean" ? body.includeSite : rows.some((r) => r.kind === "site" && r.hostname === partnerHost(primary));
+    const deployment = parseDeploymentInput(primary.target)!;
+    const { created, warnings } = createPair(params[0]!, body.domainId, body.name.trim().toLowerCase(), deployment, hasSite, primary.projectLabel, false);
+    log("deployment.hostname_add", created[0]!.hostname);
+    const dto = deploymentDto(params[0]!, true).hostnames.find((h) => h.hostname === created[0]!.hostname)!;
+    return new Reply(201, { group: params[0], hostname: dto, routes: created.map(view), warnings, note: PROPAGATION_NOTE });
+  });
+
+  on("DELETE", "/api/deployments/:group/hostnames/:name", true, hostnameRemoveWireSchema, ({ params, body, query }) => {
+    const group = groupOrThrow(params[0]!);
     const host = decodeURIComponent(params[1]!);
     const cloud = group.filter((r) => r.kind === "cloud");
     const target = cloud.find((r) => r.hostname === host);
-    if (!target) throw fail(404, "not_found", "That hostname is not part of this deployment.", "Reload the list.");
+    if (!target) throw fail(404, "hostname_not_found", `${host} is not a hostname of this deployment.`, "Reload the deployment.", undefined, { candidates: cloud.map((c) => c.hostname) });
     if (cloud.length === 1) throw fail(409, "last_hostname", "This is the only hostname of the deployment.", "Delete the whole deployment instead.");
+    const candidates = cloud.filter((r) => r !== target).map((r) => r.hostname);
+    const wanted = query.get("newPrimary") ?? body?.newPrimary;
     if (target.isPrimary) {
-      const next = body?.newPrimary ? cloud.find((r) => r.hostname === body.newPrimary && r !== target) : undefined;
-      if (!next) throw fail(409, "primary_required", "This is the primary hostname.", "Choose which remaining hostname becomes primary.");
-      for (const r of group) r.isPrimary = r.hostname === next.hostname || r.hostname === partnerHost(next);
+      if (!wanted) throw fail(409, "primary_required", `${host} is the primary hostname.`, "Choose which remaining hostname becomes the primary (send newPrimary) and repeat the request.", undefined, { candidates });
+      const next = cloud.find((r) => r.hostname === wanted && r !== target);
+      if (!next) throw fail(400, "invalid_primary", `${wanted} is not one of the remaining hostnames.`, "Pick one of details.candidates.", undefined, { candidates });
+      setPrimary(group, next);
     }
     const doomed = group.filter((r) => r === target || r.hostname === partnerHost(target));
     const reminder = reminderFor(doomed);
     state.routes = state.routes.filter((r) => !doomed.includes(r));
-    log("hostname.remove", host);
-    return { deleted: doomed.map((d) => d.id), ...(reminder.length ? { reminder } : {}) };
-  });
-  on("PATCH", "/api/deployments/:group/primary", true, ({ params, body }) => {
-    const group = groupOf(params[0]!);
-    const next = group.find((r) => r.kind === "cloud" && r.hostname === body.hostname);
-    if (!next) throw fail(404, "not_found", "That hostname is not part of this deployment.", "Reload the list.");
-    for (const r of group) r.isPrimary = r.hostname === next.hostname || r.hostname === partnerHost(next);
-    log("hostname.primary", next.hostname);
-    return { ok: true };
+    log("deployment.hostname_remove", host);
+    const remaining = groupRows(params[0]!).filter((r) => r.kind === "cloud" && r.isPrimary)[0]?.hostname ?? null;
+    return { removed: true, group: params[0], hostname: host, routes: doomed.map((d) => ({ id: d.id, hostname: d.hostname, kind: d.kind })), primary: remaining, ...(reminder.length ? { reminder } : {}) };
   });
 
-  on("GET", "/api/external-domains", true, () => ({
+  on("PATCH", "/api/deployments/:group/primary", true, primaryPatchResponseSchema, ({ params, body }) => {
+    const group = groupOrThrow(params[0]!);
+    if (typeof body.hostname !== "string" || typeof body.expectedUpdatedAt !== "string") throw fail(400, "invalid_request", "Send `hostname` and `expectedUpdatedAt`.", "Fix the request body and retry.");
+    if (body.expectedUpdatedAt !== version(group)) throw staleDeployment();
+    const next = group.find((r) => r.kind === "cloud" && r.hostname === body.hostname);
+    if (!next) throw fail(404, "hostname_not_found", `${body.hostname} is not a hostname of this deployment.`, "Reload the deployment.", undefined, { candidates: group.filter((r) => r.kind === "cloud").map((r) => r.hostname) });
+    if (next.isPrimary) return { group: params[0], primary: next.hostname, changed: false, updatedAt: version(group) };
+    setPrimary(group, next);
+    const t = stamp();
+    for (const r of group) r.updatedAt = t;
+    log("deployment.primary", next.hostname, "ok", `group=${params[0]}`);
+    return { group: params[0], primary: next.hostname, changed: true, updatedAt: t };
+  });
+
+  // -- external domains (planned: not in the real API yet) -------------------
+
+  on("GET", "/api/external-domains", true, externalDomainListSchema, () => ({
     domains: state.external.map((d) => ({ ...d, routeCount: state.routes.filter((r) => r.domainId === d.id && r.kind === "cloud").length })),
     hostZoneSetup: state.zones.filter((z) => z.enabled && !z.missing).map((z) => ({ hostZoneId: z.id, fallbackOriginActive: z.name === "example.com", routePresent: z.name === "example.com" })),
   }));
-  on("POST", "/api/external-domains", true, ({ body }) => {
+  on("POST", "/api/external-domains", true, externalDomainCreateSchema, ({ body }) => {
     const name = String(body.name ?? "").trim().toLowerCase();
     if (!isValidHostname(name)) throw fail(400, "invalid_request", "name: Not a valid hostname.", "Type the domain only, like example.com.");
     const zone = state.zones.find((z) => z.id === body.hostZoneId && z.enabled && !z.missing);
@@ -687,18 +966,18 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     log("external_domain.create", name);
     return { domain };
   });
-  on("DELETE", "/api/external-domains/:id", true, ({ params }) => {
+  on("DELETE", "/api/external-domains/:id", true, okResponseSchema, ({ params }) => {
     const d = state.external.find((x) => x.id === params[0]);
-    if (!d) throw fail(404, "not_found", "Domain not found.", "Reload the list.");
+    if (!d) throw fail(404, "domain_not_found", "Domain not found.", "Reload the list.");
     if (state.routes.some((r) => r.domainId === d.id)) throw fail(409, "domain_in_use", "This domain still has routes.", "Delete its routes first.");
     state.external = state.external.filter((x) => x !== d);
     log("external_domain.delete", d.name);
     return { ok: true };
   });
 
-  on("GET", "/api/audit", true, ({ query }) => {
+  on("GET", "/api/audit", true, auditListResponseSchema, ({ query }) => {
     const parsed = auditQuerySchema.safeParse(Object.fromEntries(query));
-    if (!parsed.success) throw fail(400, "invalid_request", parsed.error.issues[0]?.message ?? "Invalid request.", "Fix the query string and retry.");
+    if (!parsed.success) throw fail(400, "invalid_request", parsed.error.issues[0]?.message ?? "Invalid request.", "Fix the request and retry.");
     const q = parsed.data;
     const rows = state.audit.filter(
       (e) => (q.cursor === null || e.id < q.cursor) && (q.action === null || e.action === q.action) && (q.fromIso === null || e.at >= q.fromIso) && (q.toBefore === null || e.at < q.toBefore),
@@ -707,36 +986,174 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     return { entries: page, nextCursor: rows.length > q.limit ? String(page[page.length - 1]!.id) : null };
   });
 
-  on("GET", "/api/export", true, () => ({
-    version: 1,
-    exportedAt: iso(now()),
-    domains: state.zones.filter((z) => z.domainId).map((z) => ({ name: z.name, mode: "cloudflare", proxyBase: z.proxyBase, enabled: z.enabled })),
-    routes: state.routes.map((r) => ({ hostname: r.hostname, kind: r.kind, target: r.targetUrl, domain: r.domainName, projectLabel: r.projectLabel, enabled: r.enabled })),
-  }));
-  on("POST", "/api/import", true, ({ body, query }) => {
-    const incoming = Array.isArray(body?.routes) ? (body.routes as { hostname?: unknown; target?: unknown }[]) : null;
-    if (body?.version !== 1 || !incoming) throw fail(400, "invalid_request", "This file is not a Convex Relay export.", "Use a file created by Export routes.");
-    const creates: string[] = [];
-    const updates: string[] = [];
-    const conflicts: { hostname: string; reason: string }[] = [];
-    for (const item of incoming) {
-      const host = String(item.hostname ?? "");
-      const existing = state.routes.find((r) => r.hostname === host);
-      if (!isValidHostname(host)) conflicts.push({ hostname: host || "(empty)", reason: "Not a valid hostname." });
-      else if (typeof item.target !== "string" || !parseDeploymentInput(item.target)) conflicts.push({ hostname: host, reason: "The target is not a Convex address." });
-      else if (!existing) creates.push(host);
-      else if (existing.targetUrl !== item.target) updates.push(host);
-    }
-    const dryRun = query.get("dryRun") === "1";
-    if (!dryRun) log("import.apply", `${creates.length} new, ${updates.length} updated`);
-    return { dryRun, creates, updates, conflicts };
+  // -- export / import ------------------------------------------------------
+
+  on("GET", "/api/export", true, exportDocumentSchema, () => {
+    log("transfer.export", null, "ok", `deployments=${groupIds().length}`);
+    return {
+      version: 1,
+      exportedAt: iso(now()),
+      domains: state.zones.filter((z) => z.domainId).map((z) => ({ name: z.name, mode: "cloudflare", proxyBase: z.proxyBase, enabled: z.enabled })),
+      deployments: groupIds().map((g) => {
+        const dto = deploymentDto(g, false);
+        return {
+          group: g,
+          projectLabel: dto.projectLabel,
+          primary: dto.primary,
+          hostnames: dto.hostnames.flatMap((h) =>
+            [h.cloud, ...(h.site ? [h.site] : [])].map((r) => ({ hostname: r.hostname, domain: r.domainName, kind: r.kind, target: r.target, enabled: r.enabled })),
+          ),
+        };
+      }),
+    };
   });
 
-  function partnerHost(r: RouteDto): string {
-    // `<name>.<base>` <-> `<name>-site.<base>`
-    const [label, ...rest] = r.hostname.split(".");
-    return r.kind === "cloud" ? `${label}-site.${rest.join(".")}` : `${label!.replace(/-site$/, "")}.${rest.join(".")}`;
+  interface Planned {
+    item: ImportItem;
+    document: { group: string; projectLabel: string | null; primary: string | null };
+    entry: { hostname: string; domain: string; kind: "cloud" | "site"; target: string; enabled: boolean };
+    existing: MockRoute | undefined;
   }
+
+  function planImport(doc: ReturnType<typeof importDocumentSchema.parse>): Planned[] {
+    const planned: Planned[] = [];
+    const created = new Map<string, number>();
+    for (const deployment of doc.deployments) {
+      for (const entry of deployment.hostnames) {
+        const index = planned.length;
+        const existing = state.routes.find((r) => r.hostname === entry.hostname);
+        const item: ImportItem = { index, hostname: entry.hostname, kind: entry.kind, domain: entry.domain, group: deployment.group, action: "unchanged", code: null, message: null, changes: [], dnsChecked: false };
+        const conflict = (code: string, message: string) => {
+          item.action = "conflict";
+          item.code = code;
+          item.message = message;
+        };
+        const zone = state.zones.find((z) => z.name === entry.domain && z.domainId !== null);
+        const target = parseDeploymentInput(entry.target);
+        if (!isValidHostname(entry.hostname)) conflict("invalid_hostname", `${entry.hostname} is not a valid hostname.`);
+        else if (!zone) conflict("domain_missing", `${entry.domain} is not one of this panel's domains.`);
+        else if (!zone.enabled) conflict("domain_disabled", `${entry.domain} is not enabled.`);
+        else if (zone.missing) conflict("domain_missing", `${entry.domain} is no longer in the Cloudflare account.`);
+        else if (!entry.hostname.endsWith(`.${zone.proxyBase}`) && entry.hostname !== zone.proxyBase) conflict("hostname_outside_domain", `${entry.hostname} is not under ${zone.proxyBase}.`);
+        else if (!target) conflict("invalid_target", `${entry.target} is not a Convex address.`);
+        else if (existing && existing.deploymentGroup !== deployment.group) conflict("hostname_taken", `${entry.hostname} is already used by another deployment (route ${existing.id}).`);
+        else if (existing) {
+          if (existing.target !== entry.target) item.changes.push("target");
+          if (existing.enabled !== entry.enabled) item.changes.push("enabled");
+          if ((existing.projectLabel ?? null) !== deployment.projectLabel) item.changes.push("projectLabel");
+          if (entry.kind === "cloud" && (deployment.primary === entry.hostname) !== existing.isPrimary) item.changes.push("primary");
+          item.action = item.changes.length > 0 ? "update" : "unchanged";
+        } else if (entry.hostname.startsWith("dnsrecord.")) {
+          conflict("dns_record_exists", `${entry.hostname} already has a DNS record.`);
+          item.dnsChecked = true;
+        } else {
+          const have = new Set(groupRows(deployment.group).filter((r) => r.kind === "cloud").map((r) => r.hostname));
+          const already = created.get(deployment.group) ?? 0;
+          if (entry.kind === "cloud" && have.size + already >= MAX_ALIASES_PER_DEPLOYMENT) conflict("too_many_hostnames", `A deployment can have at most ${MAX_ALIASES_PER_DEPLOYMENT} hostnames.`);
+          else {
+            item.action = "create";
+            item.dnsChecked = true;
+            if (entry.kind === "cloud") created.set(deployment.group, already + 1);
+          }
+        }
+        // A site route is never created alone when its cloud route is a conflict.
+        const previous = planned[index - 1];
+        if (entry.kind === "site" && item.action === "create" && previous?.item.kind === "cloud" && previous.item.action === "conflict") {
+          conflict("paired_route_conflict", `${entry.hostname} is created together with ${previous.item.hostname}, which cannot be imported.`);
+        }
+        planned.push({ item, document: { group: deployment.group, projectLabel: deployment.projectLabel, primary: deployment.primary }, entry, existing });
+      }
+    }
+    return planned;
+  }
+
+  on("POST", "/api/import", true, null, ({ body, query }) => {
+    const parsedDoc = importDocumentSchema.safeParse(body);
+    if (!parsedDoc.success) {
+      const issue = parsedDoc.error.issues[0];
+      throw fail(400, "invalid_request", `${issue?.path.join(".") || "body"}: ${issue?.message ?? "Invalid request."}`, "This file is not a Convex Relay export. Use a file created by Export.");
+    }
+    const doc = parsedDoc.data;
+    const planned = planImport(doc);
+    const dryRun = query.get("dryRun") === "1";
+    const cursor = Number(query.get("cursor") ?? 0);
+    if (dryRun) {
+      const by = (action: ImportItem["action"]) => planned.filter((p) => p.item.action === action).map((p) => p.item);
+      return parseExact(
+        importDryRunResponseSchema,
+        { dryRun: true, plan: { creates: by("create"), updates: by("update"), unchanged: by("unchanged"), conflicts: by("conflict") }, checkedThrough: planned.length, nextCursor: null, total: planned.length, warnings: [] },
+        "import dry run",
+      );
+    }
+    const results: ImportResult[] = [];
+    let units = 0;
+    let at = cursor;
+    // Work in pairs (a cloud route and the site route that follows it) until the request budget is used.
+    while (at < planned.length) {
+      const pair = [planned[at]!];
+      if (planned[at]!.item.kind === "cloud" && planned[at + 1]?.item.kind === "site") pair.push(planned[at + 1]!);
+      const cost = pair.reduce((n, p) => n + (p.item.action === "create" ? 9 : p.item.action === "update" ? 5 : 0), 0);
+      if (units > 0 && units + cost > MAX_IMPORT_UNITS) break;
+      units += cost;
+      for (const p of pair) {
+        const { item } = p;
+        const done = (status: ImportResult["status"], code: string | null = null, message: string | null = null) =>
+          results.push({ index: item.index, hostname: item.hostname, kind: item.kind, status, code, message });
+        if (item.action === "conflict") done("skipped", item.code, item.message);
+        else if (item.action === "unchanged") done("unchanged");
+        else if (item.action === "update") {
+          const route = state.routes.find((r) => r.hostname === item.hostname)!;
+          if (item.changes.includes("target")) route.target = p.entry.target;
+          if (item.changes.includes("enabled")) {
+            route.enabled = p.entry.enabled;
+            route.status = p.entry.enabled ? "pending_cert" : "disabled";
+          }
+          if (item.changes.includes("projectLabel")) for (const r of groupRows(route.deploymentGroup)) r.projectLabel = p.document.projectLabel;
+          if (item.changes.includes("primary")) setPrimary(groupRows(route.deploymentGroup), route);
+          route.updatedAt = stamp();
+          done("updated");
+        } else {
+          const zone = state.zones.find((z) => z.name === p.entry.domain)!;
+          const t = stamp();
+          const route: MockRoute = {
+            id: nextId("rt"),
+            hostname: p.entry.hostname,
+            kind: p.entry.kind,
+            target: p.entry.target,
+            enabled: p.entry.enabled,
+            status: p.entry.enabled ? "pending_cert" : "disabled",
+            statusDetail: p.entry.enabled ? null : "Paused by you (was pending_cert).",
+            lastCheckedAt: null,
+            projectLabel: p.document.projectLabel,
+            deploymentGroup: p.document.group,
+            domainId: zone.domainId!,
+            domainName: zone.name,
+            cfResourceType: "workers_domain",
+            cfResourceId: nextId("cf"),
+            createdAt: t,
+            updatedAt: t,
+            isPrimary: p.document.primary === p.entry.hostname || (p.entry.kind === "site" && p.document.primary === partnerHost({ hostname: p.entry.hostname, kind: "site" })),
+            lastSeenAt: null,
+            provisionedAtMs: now(),
+            polls: 0,
+            checkedMs: null,
+          };
+          state.routes.push(route);
+          done("created");
+        }
+      }
+      at += pair.length;
+    }
+    const counts = { created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0 };
+    for (const r of results) counts[r.status] += 1;
+    const remaining = planned.slice(at).map((p) => ({ index: p.item.index, hostname: p.item.hostname, kind: p.item.kind }));
+    log("transfer.import", null, counts.failed > 0 ? "error" : "ok", `created=${counts.created} updated=${counts.updated} skipped=${counts.skipped} failed=${counts.failed}`);
+    return parseExact(
+      importApplyResponseSchema,
+      { dryRun: false, results, remaining, nextCursor: remaining.length > 0 ? at : null, total: planned.length, counts, warnings: [], note: counts.created + counts.updated > 0 ? PROPAGATION_NOTE : null },
+      "import result",
+    );
+  });
 
   // --- fetch entry point ---------------------------------------------------
 
@@ -752,7 +1169,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       forcedFailure = null;
       return json(f.status, { error: { code: f.code, message: "Forced failure for testing.", hint: "Try again." } });
     }
-    for (const [m, pattern, authed, handler] of routes) {
+    for (const [m, pattern, authed, schema, handler] of routes) {
       if (m !== method) continue;
       const match = pattern.exec(url.pathname);
       if (!match) continue;
@@ -760,20 +1177,28 @@ export function createMockServer(options: MockOptions = {}): MockServer {
         if (authed && !state.session) throw fail(401, "unauthenticated", "Sign in required.", "Log in, then retry the request.");
         let body: any = {};
         if (method !== "GET" && method !== "DELETE") {
+          if (!/^application\/json/i.test(req.headers.get("content-type") ?? "")) throw fail(415, "unsupported_media_type", "Only application/json is accepted.", "Send Content-Type: application/json.");
           const text = await req.text();
           try { body = text ? JSON.parse(text) : {}; } catch { throw fail(400, "invalid_json", "Request body is not valid JSON.", "Send a JSON object."); }
-          if (!/^application\/json/i.test(req.headers.get("content-type") ?? "")) throw fail(415, "unsupported_media_type", "Only application/json is accepted.", "Send Content-Type: application/json.");
         } else if (method === "DELETE") {
           const text = await req.text().catch(() => "");
           try { body = text ? JSON.parse(text) : {}; } catch { body = {}; }
         }
         const result = handler({ body, query: url.searchParams, params: match.slice(1) });
         save();
-        return result instanceof Response ? result : json(200, result);
+        const status = result instanceof Reply ? result.status : 200;
+        const payload = result instanceof Reply ? result.body : result;
+        // The answer must be exactly what the real API's schema describes (the import handler checked its own).
+        const checked = schema ? parseExact(schema, payload, `${method} ${url.pathname}`) : payload;
+        return json(status, checked);
       } catch (error) {
         save();
         if (error instanceof HttpError) {
-          return json(error.status, { error: { code: error.code, message: error.message, hint: error.hint } }, error.headers);
+          return json(
+            error.status,
+            { error: { code: error.code, message: error.message, hint: error.hint, ...(error.details ? { details: error.details } : {}) } },
+            error.headers,
+          );
         }
         throw error;
       }
@@ -799,7 +1224,9 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       touchRoute(id) {
         const r = id ? state.routes.find((x) => x.id === id) : state.routes.find((x) => x.kind === "cloud" && !x.pinned);
         if (!r) return null;
-        r.updatedAt = iso(now() + 5);
+        // Someone else saved something on this deployment: every route carries the new version.
+        const t = iso(now() + 5);
+        for (const x of groupRows(r.deploymentGroup)) x.updatedAt = t;
         save();
         return r.id;
       },
@@ -819,9 +1246,9 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       failNext(status, code) {
         forcedFailure = { status, code };
       },
+      failNextDelete() {
+        failDelete = true;
+      },
     },
   };
 }
-
-
-

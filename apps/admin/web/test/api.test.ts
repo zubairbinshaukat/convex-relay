@@ -21,7 +21,7 @@ describe("api client", () => {
 
   it("maps the standard error body to ApiError with the hint", async () => {
     vi.stubGlobal("fetch", async () => json(409, err("hostname_taken")));
-    const e = await request("/api/routes").catch((x) => x);
+    const e = await request("/api/deployments").catch((x) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect(e).toMatchObject({ status: 409, code: "hostname_taken", message: "msg hostname_taken", hint: "hint hostname_taken" });
   });
@@ -32,14 +32,14 @@ describe("api client", () => {
     expect(isUnavailable(e)).toBe(true);
     // A bare 404 (no JSON body) is also "not available".
     vi.stubGlobal("fetch", async () => new Response("nope", { status: 404 }));
-    expect(isUnavailable(await api.export().catch((x) => x))).toBe(true);
+    expect(isUnavailable(await api.transfer.export().catch((x) => x))).toBe(true);
   });
 
   it("tells every listener about a 401 on protected calls (E19) but not on login", async () => {
     const seen = vi.fn();
     const off = onUnauthenticated(seen);
     vi.stubGlobal("fetch", async () => json(401, err("unauthenticated")));
-    expect(isUnauthenticated(await api.routes.list().catch((x) => x))).toBe(true);
+    expect(isUnauthenticated(await api.deployments.list().catch((x) => x))).toBe(true);
     expect(seen).toHaveBeenCalledTimes(1);
     vi.stubGlobal("fetch", async () => json(401, err("invalid_credentials")));
     await api.auth.login({ username: "a", password: "b", code: "123456" }).catch(() => undefined);
@@ -60,8 +60,8 @@ describe("api client", () => {
   });
 
   it("rejects an answer that does not match the schema instead of rendering garbage", async () => {
-    vi.stubGlobal("fetch", async () => json(200, { routes: [{ id: 1 }] }));
-    const e = await api.routes.list().catch((x) => x);
+    vi.stubGlobal("fetch", async () => json(200, { deployments: [{ group: 1 }] }));
+    const e = await api.deployments.list().catch((x) => x);
     expect(e).toMatchObject({ code: "bad_response" });
   });
 
