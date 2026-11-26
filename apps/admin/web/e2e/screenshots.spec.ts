@@ -28,7 +28,6 @@ test("desktop (1280): sign in, apps, detail, add, domains, guide, activity, sett
   await login(page);
   await page.waitForTimeout(500);
   await shot(page, "routes");
-  await shot(page, "routes-full", true);
   await page.getByRole("link", { name: "Open details for shop.proxy.example.com" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.waitForTimeout(500);

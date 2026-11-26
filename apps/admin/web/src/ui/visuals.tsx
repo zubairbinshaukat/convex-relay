@@ -1,5 +1,5 @@
 import { Check, DatabaseZap, MonitorSmartphone, Waypoints, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { S } from "../strings";
 import { cn } from "./cn";
 import type { Tone } from "./primitives";
@@ -29,12 +29,13 @@ export function Monogram({ name, seed, className }: { name: string; seed?: strin
 
 /** Lets long hostnames wrap after their dots instead of in the middle of a word. */
 export function softBreaks(text: string): ReactNode {
+  // Flat text nodes with <wbr> between them, so the element's own text still reads as one string.
   const parts = text.split(".");
   return parts.map((p, i) => (
-    <span key={i}>
-      {p}
-      {i < parts.length - 1 ? <>.<wbr /></> : null}
-    </span>
+    <Fragment key={i}>
+      {i < parts.length - 1 ? `${p}.` : p}
+      {i < parts.length - 1 ? <wbr /> : null}
+    </Fragment>
   ));
 }
 
