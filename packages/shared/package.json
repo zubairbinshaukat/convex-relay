@@ -1,0 +1,14 @@
+{
+  "name": "@convex-relay/shared",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit"
+  },
+  "dependencies": {
+    "@convex-relay/relay-core": "workspace:*",
+    "zod": "4.6.6"
+  }
+}
