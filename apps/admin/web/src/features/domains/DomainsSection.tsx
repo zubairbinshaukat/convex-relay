@@ -1,6 +1,6 @@
 import { isValidHostname, resolveProxyBase } from "@convex-relay/shared";
 import { useMutation } from "@tanstack/react-query";
-import { BookOpen, Globe, Plus, ShieldCheck, ShieldOff } from "lucide-react";
+import { BookOpen, Cloud, Globe, Plus, ShieldCheck, ShieldOff, Waypoints } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { ApiError, isConflict, isUnavailable } from "../../api/client";
 import { api } from "../../api/endpoints";
@@ -14,6 +14,8 @@ import { ErrorMessage, FeatureUnavailable } from "../../ui/Errors";
 import { Jargon } from "../../ui/Popover";
 import { Callout, Card, EmptyState, Field, Input, Pill, Select, Skeleton, Switch } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
+import { cn } from "../../ui/cn";
+import { PageHeader, RequestPath } from "../../ui/visuals";
 const GuideModal = lazy(() => import("../guide/GuideModal").then((m) => ({ default: m.GuideModal })));
 import { useZoneActions, useZoneList, type Zone } from "./hooks";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,22 +26,24 @@ export function DomainsSection({ nav }: { nav: LocationApi }) {
 
   return (
     <div className="space-y-10">
-      <header>
-        <h1 className="text-3xl sm:text-4xl" tabIndex={-1} data-section-heading>{S.domains.title}</h1>
-        <p className="mt-1 max-w-xl text-muted">{S.domains.subtitle}</p>
-      </header>
+      <PageHeader eyebrow={S.domains.eyebrow} title={S.domains.title} subtitle={S.domains.subtitle} icon={<Globe className="size-6" />} />
+
+      <EchExplainer />
 
       <section aria-labelledby="cf-title" className="space-y-4">
-        <div>
-          <h2 id="cf-title" className="text-2xl">{S.domains.cloudflareTitle}</h2>
-          <p className="text-sm text-muted">{S.domains.cloudflareHelp}</p>
+        <div className="flex items-start gap-3">
+          <span aria-hidden className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"><Cloud className="size-5" /></span>
+          <div>
+            <h2 id="cf-title" className="text-2xl">{S.domains.cloudflareTitle}</h2>
+            <p className="text-sm text-muted">{S.domains.cloudflareHelp}</p>
+          </div>
         </div>
         {isError ? <ErrorMessage error={error} title={S.domains.loadFailed} onRetry={() => void refetch()} /> : null}
         {isLoading ? <Card className="space-y-3 p-5"><Skeleton className="h-6 w-1/2" /><Skeleton className="h-10" /></Card> : null}
         {!isLoading && !isError && zones.length === 0 ? (
           <Card><EmptyState icon={<Globe aria-hidden className="size-7" />} title={S.domains.noZones} body={S.domains.noZonesBody} /></Card>
         ) : null}
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="stagger grid items-start gap-4 lg:grid-cols-2">
           {zones.map((z) => <ZoneCard key={z.id} zone={z} />)}
         </div>
       </section>
@@ -47,6 +51,32 @@ export function DomainsSection({ nav }: { nav: LocationApi }) {
       <ExternalSection onGuide={setGuide} nav={nav} />
       {guide !== null ? <Suspense fallback={null}><GuideModal previewDomain={guide} onClose={() => setGuide(null)} nav={nav} /></Suspense> : null}
     </div>
+  );
+}
+
+function EchExplainer() {
+  const x = S.domains.explainer;
+  return (
+    <section aria-labelledby="ech-explainer" className="overflow-hidden rounded-(--radius-card) border border-line bg-surface shadow-card">
+      <div className="grid gap-0 lg:grid-cols-[1fr_1.4fr]">
+        <div className="p-5 sm:p-6">
+          <h2 id="ech-explainer" className="flex items-center gap-2 text-2xl">{x.title} <Jargon term="ech" /></h2>
+          <p className="mt-2 text-sm text-muted">{x.body}</p>
+        </div>
+        <div className="grid gap-3 border-t border-line bg-surface-2/40 p-5 sm:grid-cols-2 sm:p-6 lg:border-t-0 lg:border-l">
+          <figure className="rounded-2xl border border-bad/30 bg-surface p-4">
+            <figcaption className="mb-3 flex items-center gap-2 text-sm font-semibold text-bad"><ShieldOff aria-hidden className="size-4" />{x.on}</figcaption>
+            <RequestPath compact state="blocked" blockedAt={0} label={x.onLabel} />
+            <p className="mt-3 text-xs text-muted">{x.onCaption}</p>
+          </figure>
+          <figure className="rounded-2xl border border-ok/30 bg-surface p-4">
+            <figcaption className="mb-3 flex items-center gap-2 text-sm font-semibold text-ok"><ShieldCheck aria-hidden className="size-4" />{x.off}</figcaption>
+            <RequestPath compact state="flowing" label={x.offLabel} />
+            <p className="mt-3 text-xs text-muted">{x.offCaption}</p>
+          </figure>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -92,11 +122,14 @@ function ZoneCard({ zone }: { zone: Zone }) {
   };
 
   return (
-    <Card className="space-y-4 p-5" aria-label={zone.name}>
+    <Card className={cn("lift space-y-4 p-5", zone.enabled && !zone.missing && "border-primary/40")} aria-label={zone.name}>
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-xl break-all">{zone.name}</h3>
-          <p className="text-sm text-muted">{S.domains.routeCount(zone.routeCount)}</p>
+        <div className="flex min-w-0 items-start gap-3">
+          <span aria-hidden className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl", zone.missing ? "bg-bad-bg text-bad" : zone.enabled ? "bg-primary text-on-primary" : "bg-surface-2 text-muted")}><Globe className="size-5" /></span>
+          <div className="min-w-0">
+            <h3 className="text-xl break-all">{zone.name}</h3>
+            <p className="text-sm text-muted">{S.domains.routeCount(zone.routeCount)}{!zone.missing ? ` · ${zone.enabled ? S.domains.enabledLabel : S.domains.notEnabledLabel}` : ""}</p>
+          </div>
         </div>
         {!zone.missing ? (
           <Switch
@@ -154,12 +187,15 @@ function ExternalSection({ onGuide, nav }: { onGuide: (domain: string) => void; 
   return (
     <section aria-labelledby="ext-title" className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 id="ext-title" className="text-2xl">{e.title}</h2>
-          <p className="max-w-xl text-sm text-muted">{e.help}</p>
+        <div className="flex items-start gap-3">
+          <span aria-hidden className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"><Waypoints className="size-5" /></span>
+          <div>
+            <h2 id="ext-title" className="text-2xl">{e.title}</h2>
+            <p className="max-w-xl text-sm text-muted">{e.help}</p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button icon={<BookOpen aria-hidden className="size-4" />} onClick={() => onGuide("example.com")}>{e.previewGuide}</Button>
+          <Button variant="primary" icon={<BookOpen aria-hidden className="size-4" />} onClick={() => onGuide("example.com")}>{e.previewGuide}</Button>
           {!unavailable ? <Button icon={<Plus aria-hidden className="size-4" />} onClick={() => setAdding(true)}>{e.add}</Button> : null}
         </div>
       </div>

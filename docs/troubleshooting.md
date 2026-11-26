@@ -41,7 +41,7 @@ Start with **Settings → Environment check** in the dashboard: it names exactly
 The setup guide in the dashboard has provider-specific steps. If records stay in *Not seen yet*:
 
 - Make sure you added them at the company that **manages DNS** for the domain (check the name servers with the guide's lookup link), not just where it was bought.
-- Look at the saved record. If it shows your domain twice (`quiz.proxy.example.com.example.com`), you typed the full name where the short one was expected.
+- Look at the saved record. If it shows your domain twice (`shop.proxy.example.com.example.com`), you typed the full name where the short one was expected.
 - Copy values with the copy buttons; stray spaces break TXT records.
 - Certificate validation codes expire after some days (Cloudflare documents 7 to 14 depending on the certificate authority). If records were missing for a long time, delete the app and add it again to get fresh codes.
 - CAA records on your domain must allow Google Trust Services, Let's Encrypt or SSL.com.

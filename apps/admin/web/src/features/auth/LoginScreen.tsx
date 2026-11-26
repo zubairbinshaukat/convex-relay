@@ -6,23 +6,46 @@ import { S } from "../../strings";
 import { Wordmark } from "../../ui/Brand";
 import { Button } from "../../ui/Button";
 import { Callout, Card, Field, Input } from "../../ui/primitives";
+import { cn } from "../../ui/cn";
+import { RequestPath } from "../../ui/visuals";
+import { Check } from "lucide-react";
 import { useAuth } from "./AuthContext";
 
-export function AuthLayout({ children, title, subtitle }: { children: ReactNode; title: string; subtitle?: string }) {
+export function AuthLayout({ children, title, subtitle, wide = false }: { children: ReactNode; title: string; subtitle?: string; wide?: boolean }) {
+  const b = S.auth.brand;
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-4 py-10">
-      <div className="mb-8 flex justify-center">
-        <Wordmark />
-      </div>
-      <Card className="p-6 sm:p-8">
-        <h1 className="text-3xl">{title}</h1>
-        {subtitle ? <p className="mt-2 text-muted">{subtitle}</p> : null}
-        <div className="mt-6">{children}</div>
-      </Card>
-    </main>
+    <div className="min-h-dvh lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+      <aside className="hero relative hidden overflow-hidden p-10 lg:flex lg:flex-col lg:justify-between xl:p-14" aria-label={b.pointsLabel}>
+        <Wordmark onHero />
+        <div className="max-w-lg">
+          <p className="font-serif text-4xl leading-tight font-semibold xl:text-5xl">{b.tagline}</p>
+          <p className="mt-4 text-hero-muted">{b.body}</p>
+          <div className="hero-tile anim-float mt-10 rounded-3xl p-6">
+            <RequestPath onHero />
+          </div>
+        </div>
+        <ul className="grid gap-2 text-sm xl:grid-cols-3">
+          {b.points.map((p) => (
+            <li key={p} className="hero-tile flex items-center gap-2 rounded-2xl px-3 py-2.5">
+              <Check aria-hidden className="size-4 shrink-0" strokeWidth={3} />
+              {p}
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <main className={cn("mx-auto flex min-h-dvh w-full flex-col justify-center px-4 py-10 sm:px-6", wide ? "max-w-xl" : "max-w-md")}>
+        <div className="mb-8 flex justify-center lg:hidden">
+          <Wordmark />
+        </div>
+        <Card className="anim-rise p-6 shadow-lift sm:p-8">
+          <h1 className="text-3xl sm:text-4xl">{title}</h1>
+          {subtitle ? <p className="mt-2 text-muted">{subtitle}</p> : null}
+          <div className="mt-6">{children}</div>
+        </Card>
+      </main>
+    </div>
   );
 }
-
 /** Counts down a lockout (429 + Retry-After) once per second and re-enables the form when it reaches zero. */
 export function useCountdown(initialSeconds: number | null): { remaining: number; start: (s: number) => void } {
   const [endsAt, setEndsAt] = useState<number | null>(initialSeconds ? Date.now() + initialSeconds * 1000 : null);

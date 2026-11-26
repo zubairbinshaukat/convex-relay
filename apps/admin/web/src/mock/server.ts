@@ -106,14 +106,14 @@ function seed(scenario: Scenario, nowMs: number): MockState {
   if (scenario === "fresh") {
     state.zones = [
       zoneRow(hex(1), "example.com", { ech: "on" }),
-      zoneRow(hex(2), "example-quiz.dev", { ech: "on" }),
+      zoneRow(hex(2), "example.net", { ech: "on" }),
     ];
     return state;
   }
 
   state.zones = [
     zoneRow(hex(1), "example.com", { domainId: "dom-main", enabled: true, updatedAt: iso(nowMs - 40 * hour) }),
-    zoneRow(hex(2), "example-quiz.dev", { domainId: "dom-quiz", enabled: true, ech: "on", proxyBase: "relay.example-quiz.dev", updatedAt: iso(nowMs - 30 * hour) }),
+    zoneRow(hex(2), "example.net", { domainId: "dom-net", enabled: true, ech: "on", proxyBase: "relay.example.net", updatedAt: iso(nowMs - 30 * hour) }),
     zoneRow(hex(3), "newzone.io", { ech: "on" }),
     zoneRow(hex(4), "oldsite.example", { domainId: "dom-old", enabled: true, missing: true, status: null, updatedAt: iso(nowMs - 90 * hour) }),
   ];
@@ -139,27 +139,29 @@ function seed(scenario: Scenario, nowMs: number): MockState {
     ...over,
   });
   state.routes = [
-    route(1, { hostname: "quiz.proxy.example.com", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", isPrimary: true }),
-    route(2, { hostname: "quiz-site.proxy.example.com", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", isPrimary: true }),
+    // A storefront with two addresses: the primary one and an alias on a second domain.
+    route(1, { hostname: "shop.proxy.example.com", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
+    route(2, { hostname: "shop-site.proxy.example.com", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
     // An alias of the same deployment on a domain whose ECH is on (E10, E24).
-    route(3, { hostname: "quiz.relay.example-quiz.dev", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example-quiz.dev", domainId: "dom-quiz", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", lastSeenAt: iso(nowMs - 26 * hour) }),
-    route(4, { hostname: "quiz-site.relay.example-quiz.dev", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example-quiz.dev", domainId: "dom-quiz", deploymentGroup: "grp-quiz", projectLabel: "Quiz app" }),
+    route(3, { hostname: "shop.relay.example.net", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example.net", domainId: "dom-net", deploymentGroup: "grp-shop", projectLabel: "Storefront", lastSeenAt: iso(nowMs - 26 * hour) }),
+    route(4, { hostname: "shop-site.relay.example.net", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example.net", domainId: "dom-net", deploymentGroup: "grp-shop", projectLabel: "Storefront" }),
     // Still getting its certificate: becomes active a few seconds after the demo starts.
-    route(5, { hostname: "notes.proxy.example.com", kind: "cloud", targetUrl: "https://happy-animal-123.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-notes", projectLabel: "Team notes", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
-    route(6, { hostname: "notes-site.proxy.example.com", kind: "site", targetUrl: "https://happy-animal-123.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-notes", projectLabel: "Team notes", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
+    route(5, { hostname: "chat.proxy.example.com", kind: "cloud", targetUrl: "https://happy-animal-123.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-chat", projectLabel: "Team chat", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
+    route(6, { hostname: "chat-site.proxy.example.com", kind: "site", targetUrl: "https://happy-animal-123.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-chat", projectLabel: "Team chat", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
+    // A healthy app without a webhook address.
+    route(9, { hostname: "notes.proxy.example.com", kind: "cloud", targetUrl: "https://gentle-lark-318.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-notes", projectLabel: "Notes", isPrimary: true, lastSeenAt: iso(nowMs - 40 * 60_000) }),
     // A broken one (E7 left an error behind).
-    route(7, { hostname: "old-demo.proxy.example.com", kind: "cloud", targetUrl: "https://quiet-otter-007.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-old", projectLabel: null, isPrimary: true, pinned: "error", status: "error", statusDetail: "The Cloudflare hostname could not be attached. Delete this route and add it again.", lastSeenAt: null }),
-    route(8, { hostname: "paused.proxy.example.com", kind: "cloud", targetUrl: "https://brave-fox-042.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-paused", projectLabel: "Paused app", isPrimary: true, enabled: false, pinned: "disabled", status: "disabled", lastSeenAt: null }),
+    route(7, { hostname: "habits.proxy.example.com", kind: "cloud", targetUrl: "https://quiet-otter-007.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-habits", projectLabel: "Habit tracker", isPrimary: true, pinned: "error", status: "error", statusDetail: "The Cloudflare hostname could not be attached. Delete this route and add it again.", lastSeenAt: null }),
+    route(8, { hostname: "booking.proxy.example.com", kind: "cloud", targetUrl: "https://brave-fox-042.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-booking", projectLabel: "Booking page", isPrimary: true, enabled: false, pinned: "disabled", status: "disabled", lastSeenAt: null }),
   ];
-
   // Enough history to exercise "Load more" (page size 20).
   const actions: [string, string | null, "ok" | "error", string | null][] = [
     ["auth.login", "demo", "ok", "totp"],
-    ["route.create", "quiz.proxy.example.com", "ok", null],
+    ["route.create", "shop.proxy.example.com", "ok", null],
     ["zone.ech_off", "example.com", "ok", null],
     ["zone.update", "example.com", "ok", "enabled"],
-    ["route.update", "quiz.proxy.example.com", "ok", "target"],
-    ["route.create", "old-demo.proxy.example.com", "error", "cloudflare_error"],
+    ["route.update", "shop.proxy.example.com", "ok", "target"],
+    ["route.create", "habits.proxy.example.com", "error", "cloudflare_error"],
     ["auth.login", null, "error", "bad_code"],
   ];
   for (let i = 0; i < 46; i += 1) {

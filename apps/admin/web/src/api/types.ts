@@ -150,7 +150,7 @@ export const dnsRecordSchema = z.object({
   /** traffic = CNAME to the fallback origin; cert = certificate validation TXT; ownership = ownership TXT. */
   purpose: z.enum(["traffic", "cert", "ownership"]),
   type: z.enum(["CNAME", "TXT"]),
-  /** Full record name, e.g. `quiz.proxy.example.com` or `_acme-challenge.quiz.proxy.example.com`. */
+  /** Full record name, e.g. `shop.proxy.example.com` or `_acme-challenge.shop.proxy.example.com`. */
   name: z.string(),
   value: z.string(),
   status: z.enum(["pending", "verified", "error"]),

@@ -8,8 +8,8 @@
  *    "generic" = no current page could be confirmed, so the steps are deliberately generic.
  *  - `note` says what was not confirmed. Where a provider's behaviour was not confirmed, the step does not guess.
  *
- * `hostField` says what the provider's Host/Name box wants for `quiz.proxy.example.com` on `example.com`:
- *  "relative" -> only `quiz.proxy`;  "full" -> the whole name;  "unknown" -> not confirmed, show both with a rule of thumb.
+ * `hostField` says what the provider's Host/Name box wants for `shop.proxy.example.com` on `example.com`:
+ *  "relative" -> only `shop.proxy`;  "full" -> the whole name;  "unknown" -> not confirmed, show both with a rule of thumb.
  */
 export type HostField = "relative" | "full" | "unknown";
 export type Verification = "verified" | "partial" | "generic";
@@ -67,11 +67,11 @@ export const PROVIDERS: Provider[] = [
       "Pick your domain.",
       "Go to DNS records, then the Custom records area.",
       "Choose the record type you need (CNAME or TXT) from the list of suggested types, fill in its values, and press Add.",
-      "For the next record, use the \"Add record\" button and pick its type from the drop-down. Add the CNAME first, then the two TXT records shown in step 2.",
+      "For the next record, use the \"Add record\" button and pick its type from the drop-down. Add the CNAME first, then the two TXT records shown on the next screen of this guide.",
     ],
     gotchas: [
-      "A CNAME can only sit on a subdomain like quiz.proxy.example.com, never on the bare domain itself. That is a general DNS rule; our addresses are always subdomains.",
-      "Spaceship's page did not say whether the Host box wants the short or the full name. Try the short one first; if the saved record shows your domain twice (for example quiz.proxy.example.com.example.com), edit it to the short form.",
+      "A CNAME can only sit on a subdomain like shop.proxy.example.com, never on the bare domain itself. That is a general DNS rule; our addresses are always subdomains.",
+      "Spaceship's page did not say whether the Host box wants the short or the full name. Try the short one first; if the saved record shows your domain twice (for example shop.proxy.example.com.example.com), edit it to the short form.",
       "Only one CNAME can exist for a name, and a CNAME cannot share a name with another record type. Delete a conflicting record on the same name first.",
     ],
     officialDocs: [{ label: "Spaceship: what DNS records are and how to add them", url: "https://www.spaceship.com/knowledgebase/dns-records-types/" }],
@@ -260,8 +260,8 @@ export const PROVIDERS: Provider[] = [
     steps: [
       "Find who manages your domain's DNS (see \"How do I find out?\" below). That company's website is where you add the records, which may be different from the company you bought the domain from.",
       "Sign in there and look for a page called DNS, DNS records, Manage DNS, Zone editor or Advanced DNS for your domain.",
-      "Add a new record. Choose CNAME as the type, enter the name and the target exactly as shown in step 2, and save.",
-      "Add two more records of type TXT, one for each TXT record in step 2. Paste the long text as the value.",
+      "Add a new record. Choose CNAME as the type, enter the name and the target exactly as shown on the next screen of this guide, and save.",
+      "Add two more records of type TXT, one for each TXT record on the next screen. Paste the long text as the value.",
       "Come back here and press Check. New records usually appear within minutes, but it can take longer.",
     ],
     gotchas: [

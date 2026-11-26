@@ -1,6 +1,10 @@
 export const activity = {
   title: "Activity",
   subtitle: "Everything that changed, who did it and when.",
+  eyebrow: "History",
+  today: "Today",
+  yesterday: "Yesterday",
+  invalidRange: "The start date is after the end date.",
   empty: "Nothing recorded yet.",
   emptyBody: "Changes you make in the dashboard will show up here.",
   emptyFiltered: "No activity matches these filters.",

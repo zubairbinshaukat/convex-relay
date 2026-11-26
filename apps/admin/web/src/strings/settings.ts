@@ -1,6 +1,8 @@
 export const settings = {
   title: "Settings",
   subtitle: "Check that everything is connected, and manage your account.",
+  eyebrow: "Setup and account",
+  passed: (n: number, total: number) => `${n} of ${total} checks show no problem`,
   env: {
     title: "Environment check",
     help: "Each line shows whether the dashboard can do its job. Red lines say exactly what to fix.",
@@ -42,6 +44,8 @@ export const settings = {
   scheme: {
     title: "Address layout",
     help: "How your addresses are built. This is fixed in this version.",
+    example: { name: "shop", base: "proxy.example.com", nameLabel: "Your app's name", siteLabel: "Webhook marker", baseLabel: "Address base (per domain)" },
+    exampleLabel: "Example: shop.proxy.example.com and shop-site.proxy.example.com",
     rows: [
       { label: "Main address", value: "<name>.<base>", note: "Where your app connects. Goes to the .convex.cloud address." },
       { label: "Webhook address", value: "<name>-site.<base>", note: "For webhooks and sign-in callbacks. Goes to the .convex.site address." },

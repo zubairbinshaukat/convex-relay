@@ -13,6 +13,12 @@ export const layout = {
     settings: "Settings",
   },
   signedInAs: (name: string) => `Signed in as ${name}`,
+  path: {
+    visitors: "Visitors",
+    relay: "Your address",
+    convex: "Convex",
+    label: (l: readonly string[]) => `How a request travels: ${l.join(", then ")}`,
+  },
   logout: "Log out",
   loggingOut: "Logging out…",
   theme: { label: "Theme", system: "Match my device", light: "Light", dark: "Dark" },

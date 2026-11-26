@@ -80,12 +80,12 @@ export const glossary = {
   proxyBase: {
     term: "proxy base",
     title: "What is a proxy base?",
-    body: "The part of the address that comes after your app's name. With the base proxy.example.com, an app called quiz gets the address quiz.proxy.example.com. Leave it empty to use quiz.example.com.",
+    body: "The part of the address that comes after your app's name. With the base proxy.example.com, an app called shop gets the address shop.proxy.example.com. Leave it empty to use shop.example.com.",
   },
   hostname: {
     term: "address",
     title: "What is an address (hostname)?",
-    body: "The web address your app connects to, like quiz.proxy.example.com. You choose the first part; the rest comes from your domain.",
+    body: "The web address your app connects to, like shop.proxy.example.com. You choose the first part; the rest comes from your domain.",
   },
   kv: {
     term: "KV",

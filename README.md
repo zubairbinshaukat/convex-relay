@@ -21,7 +21,7 @@
 
 Some internet providers block TLS connections that use **Encrypted Client Hello (ECH)**, a privacy feature that hides which website a browser is visiting. Convex deployments (`*.convex.cloud`, `*.convex.site`) sit behind Cloudflare with ECH switched on, so on those networks Chrome, Edge, Brave and Firefox cannot reach your Convex backend, while Safari and VPN users can. Convex cannot turn ECH off on its side.
 
-**Convex Relay fixes this from your side.** Your app connects to an address on a domain you control (for example `quiz.proxy.example.com`), where ECH is turned off. A small Cloudflare Worker forwards the traffic, including WebSockets, to the real Convex deployment. Server-to-server traffic is not affected by the block, so the hop from the relay to Convex always works.
+**Convex Relay fixes this from your side.** Your app connects to an address on a domain you control (for example `shop.proxy.example.com`), where ECH is turned off. A small Cloudflare Worker forwards the traffic, including WebSockets, to the real Convex deployment. Server-to-server traffic is not affected by the block, so the hop from the relay to Convex always works.
 
 You manage everything from a dashboard: add an app in under a minute, see its health, copy the one line your app needs, and remove it again. No code, no hand-edited DNS for domains on Cloudflare.
 
@@ -31,7 +31,7 @@ flowchart LR
     B1["Browser"] -- "TLS with ECH<br/>(blocked by the ISP)" --x C1["Convex<br/>*.convex.cloud"]
   end
   subgraph after["After: through your relay"]
-    B2["Browser"] -- "TLS, ECH off<br/>quiz.proxy.example.com" --> R["Relay Worker<br/>(your Cloudflare account)"]
+    B2["Browser"] -- "TLS, ECH off<br/>shop.proxy.example.com" --> R["Relay Worker<br/>(your Cloudflare account)"]
     R -- "HTTP + WebSocket<br/>server to server" --> C2["Convex<br/>*.convex.cloud"]
   end
 ```
@@ -57,12 +57,12 @@ flowchart TB
 
 - **Relay for HTTP and WebSockets.** Forwards without buffering bodies, keeps Convex's CORS headers, adds an `x-relay: 1` header, and answers `/_relay/health` for checks.
 - **Locked to Convex.** Only `https://<name>.convex.cloud` and `https://<name>.convex.site` are accepted as targets, so it cannot be used as an open proxy.
-- **Single-page dashboard** for non-technical owners: plain-language help on every status, a first-run checklist with one-click fixes (enable a domain, turn off ECH), and a four-step **Add an app** drawer with live address preview and a live check that the Convex deployment is running.
+- **Single-page dashboard** for non-technical owners: one card per app with an at-a-glance health summary and a drawing of the request path (visitors, your address, Convex), plain-language help on every status, a first-run checklist with one-click fixes (enable a domain, turn off ECH), and a four-step **Add an app** drawer with a live address preview, a live check that the Convex deployment is running and a health timeline that fills in while the certificate is issued.
 - **Aliases.** Give one deployment several addresses, choose a primary, and see when each was last used before you remove it.
 - **ECH control.** Shows each domain's ECH state and turns it off in one click; warns on every address while it is on.
 - **Built-in login.** Password plus authenticator code (TOTP), recovery codes, sessions you can end everywhere. No third-party auth service.
 - **Activity log** written as readable sentences ("demo turned off ECH for example.com"), with filters.
-- **Guide for domains managed elsewhere** (stepper with tabs for Cloudflare, Spaceship, Namecheap, GoDaddy, Porkbun, Hostinger, Squarespace/Google Domains, Route 53 and a provider-neutral path). The guide UI ships now; the server side that creates the records is **planned** (see [Roadmap](#roadmap)).
+- **Visual guide for domains managed elsewhere**, one idea per screen: pick the provider (Cloudflare, Spaceship, Namecheap, GoDaddy, Porkbun, Hostinger, Squarespace/Google Domains, Route 53 or a provider-neutral path), follow its click path, add each record on a card drawn like the provider's own form, then watch the records being found. Each provider shows how well its steps could be checked and when. The guide UI ships now; the server side that creates the records is **planned** (see [Roadmap](#roadmap)).
 - **Light and dark themes**, mobile-first layout (usable at 360 px), keyboard-friendly, WCAG AA checked.
 - **Try it without a Cloudflare account.** The dashboard runs against a built-in demo API with realistic data and failure cases.
 
@@ -74,24 +74,40 @@ Generated from the demo mode of the dashboard by `pnpm --filter @convex-relay/ad
 |---|---|
 | ![Your apps](docs/screenshots/routes.png) | ![App details](docs/screenshots/route-detail.png) |
 
+| Guide: add the records | Guide: done |
+|---|---|
+| ![Guide: records drawn like the provider's form](docs/screenshots/guide-records.png) | ![Guide: the address is live](docs/screenshots/guide-done.png) |
+
 | Add an app | Domains and ECH |
 |---|---|
 | ![Add an app](docs/screenshots/add-app-name.png) | ![Domains](docs/screenshots/domains.png) |
 
 <details>
-<summary>More: guide, activity, settings, dark mode, phone</summary>
+<summary>More: guide, first run, add flow, activity, settings, dark mode, phone</summary>
 
-| Connect your own domain (guide) | Records to add |
-|---|---|
-| ![Guide: pick provider](docs/screenshots/guide-providers.png) | ![Guide: records](docs/screenshots/guide-records.png) |
+| Guide: pick the provider | Guide: open DNS settings | Guide: check |
+|---|---|---|
+| ![Guide: pick provider](docs/screenshots/guide-providers.png) | ![Guide: click path](docs/screenshots/guide-open-dns.png) | ![Guide: checking the records](docs/screenshots/guide-check.png) |
+
+| First run | Add an app: Convex check | Add an app: review |
+|---|---|---|
+| ![First run](docs/screenshots/first-run.png) | ![Add an app: target](docs/screenshots/add-app-target.png) | ![Add an app: review](docs/screenshots/add-app-review.png) |
 
 | Activity | Settings |
 |---|---|
 | ![Activity](docs/screenshots/activity.png) | ![Settings](docs/screenshots/settings.png) |
 
-| Dark mode | Phone (360 px) | Sign in |
+| Sign in | First-time setup |
+|---|---|
+| ![Sign in](docs/screenshots/login.png) | ![Setup](docs/screenshots/setup.png) |
+
+| Dark mode | App details (dark) | Guide records (dark) |
 |---|---|---|
-| ![Dark mode](docs/screenshots/routes-dark.png) | <img src="docs/screenshots/routes-mobile.png" alt="Phone" width="240" /> | <img src="docs/screenshots/login.png" alt="Sign in" width="240" /> |
+| ![Dark mode](docs/screenshots/routes-dark.png) | ![App details, dark](docs/screenshots/route-detail-dark.png) | ![Guide records, dark](docs/screenshots/guide-records-dark.png) |
+
+| Phone (360 px) | App details on a phone | Guide on a phone | Tablet (768 px) |
+|---|---|---|---|
+| <img src="docs/screenshots/routes-mobile.png" alt="Phone" width="200" /> | <img src="docs/screenshots/route-detail-mobile.png" alt="App details on a phone" width="200" /> | <img src="docs/screenshots/guide-records-mobile.png" alt="Guide on a phone" width="200" /> | <img src="docs/screenshots/routes-tablet.png" alt="Tablet" width="260" /> |
 
 </details>
 
@@ -193,7 +209,7 @@ Lost access later? Use a recovery code, or run `pnpm admin:reset` (see [Troubles
 In the dashboard, the **first-run checklist** on the Apps page walks you through it: enable a domain, turn off ECH, then **Add an app** (domain → name → paste your Convex deployment name or URL → create). Wait until the status is **Active**. ECH changes can take about 5 minutes to reach every network; you can check yourself:
 
 ```bash
-curl "https://dns.google/resolve?name=quiz.proxy.example.com&type=HTTPS"
+curl "https://dns.google/resolve?name=shop.proxy.example.com&type=HTTPS"
 ```
 
 The answer must not contain `ech=`.
@@ -202,11 +218,11 @@ The answer must not contain `ech=`.
 
 ```bash
 # Vite
-VITE_CONVEX_URL=https://quiz.proxy.example.com
+VITE_CONVEX_URL=https://shop.proxy.example.com
 # Next.js
-NEXT_PUBLIC_CONVEX_URL=https://quiz.proxy.example.com
+NEXT_PUBLIC_CONVEX_URL=https://shop.proxy.example.com
 # Anything that uses your .convex.site address (webhooks, sign-in callbacks)
-CONVEX_SITE_URL=https://quiz-site.proxy.example.com
+CONVEX_SITE_URL=https://shop-site.proxy.example.com
 ```
 
 The dashboard's app details page has these lines ready to copy, per hostname.
@@ -261,7 +277,7 @@ Secrets live only in Cloudflare (`wrangler secret put`) or in the git-ignored `a
 
 ## How it works
 
-1. A browser connects to `https://quiz.proxy.example.com` (HTTP or `wss://`).
+1. A browser connects to `https://shop.proxy.example.com` (HTTP or `wss://`).
 2. Cloudflare routes it to the **relay** Worker, because the admin attached that hostname to it as a Workers Custom Domain (Cloudflare creates the DNS record and the certificate).
 3. The relay looks the hostname up in an in-memory cache (about 30 seconds), then in KV, and forwards the request to the matching Convex target, keeping method, path, query, headers and body. WebSocket upgrades pass straight through.
 4. Unknown or paused hostnames get a `404 {"error":"unknown_host"}`.

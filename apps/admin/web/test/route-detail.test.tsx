@@ -14,10 +14,10 @@ describe("route detail (F3)", () => {
     const dialog = await openRoute(user, "rt-1");
     expect(await within(dialog).findByText("Address registered")).toBeInTheDocument();
     expect(within(dialog).getByText("ECH turned off")).toBeInTheDocument();
-    expect(within(dialog).getByText(/VITE_CONVEX_URL=https:\/\/quiz\.proxy\.example\.com/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/VITE_CONVEX_URL=https:\/\/shop\.proxy\.example\.com/)).toBeInTheDocument();
     // picker switches the env lines to another alias
-    await user.selectOptions(within(dialog).getByLabelText("Show lines for"), "quiz.relay.example-quiz.dev");
-    expect(within(dialog).getByText(/VITE_CONVEX_URL=https:\/\/quiz\.relay\.example-quiz\.dev/)).toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText("Show lines for"), "shop.relay.example.net");
+    expect(within(dialog).getByText(/VITE_CONVEX_URL=https:\/\/shop\.relay\.example\.net/)).toBeInTheDocument();
     // hostnames list: primary marked, alias with ECH warning shortcut (E24) and last-seen (E25)
     const aliases = within(dialog).getByRole("heading", { name: "Addresses" }).closest("section")!;
     expect(within(aliases).getByText("Primary")).toBeInTheDocument();
@@ -37,18 +37,18 @@ describe("route detail (F3)", () => {
     const dialog = await openRoute(user, "rt-1");
     const label = await within(dialog).findByLabelText(/^Project name/);
     await user.clear(label);
-    await user.type(label, "Quiz renamed");
+    await user.type(label, "Shop renamed");
     server.controls.touchRoute("rt-1"); // somebody else saved first
 
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
     expect(await within(dialog).findByText("This changed somewhere else")).toBeInTheDocument();
-    expect(label).toHaveValue("Quiz renamed"); // the draft survives
+    expect(label).toHaveValue("Shop renamed"); // the draft survives
 
     await user.click(within(dialog).getByRole("button", { name: "Reload the latest version" }));
     await waitFor(() => expect(within(dialog).queryByText("This changed somewhere else")).not.toBeInTheDocument());
-    expect(label).toHaveValue("Quiz renamed");
+    expect(label).toHaveValue("Shop renamed");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(server.state.routes.find((r) => r.id === "rt-1")!.projectLabel).toBe("Quiz renamed"));
+    await waitFor(() => expect(server.state.routes.find((r) => r.id === "rt-1")!.projectLabel).toBe("Shop renamed"));
   });
 
   it("asks for confirmation that lists every alias before changing the target (E23)", async () => {
@@ -60,12 +60,12 @@ describe("route detail (F3)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
     const confirm = (await screen.findAllByRole("dialog")).at(-1)!;
     expect(within(confirm).getByText("Change the Convex backend?")).toBeInTheDocument();
-    for (const host of ["quiz.proxy.example.com", "quiz-site.proxy.example.com", "quiz.relay.example-quiz.dev", "quiz-site.relay.example-quiz.dev"]) {
+    for (const host of ["shop.proxy.example.com", "shop-site.proxy.example.com", "shop.relay.example.net", "shop-site.relay.example.net"]) {
       expect(within(confirm).getByText(host)).toBeInTheDocument();
     }
     await user.click(within(confirm).getByRole("button", { name: "Change it for all" }));
     await waitFor(() => {
-      const group = server.state.routes.filter((r) => r.deploymentGroup === "grp-quiz");
+      const group = server.state.routes.filter((r) => r.deploymentGroup === "grp-shop");
       expect(group.every((r) => r.targetUrl.includes("brave-fox-042"))).toBe(true);
     });
   });
@@ -79,15 +79,15 @@ describe("route detail (F3)", () => {
     expect(within(confirm).getByText("Choose the new primary address")).toBeInTheDocument();
     await user.click(within(confirm).getByRole("button", { name: "Remove and switch" }));
     await waitFor(() => {
-      const left = server.state.routes.filter((r) => r.deploymentGroup === "grp-quiz");
-      expect(left.map((r) => r.hostname)).toEqual(["quiz.relay.example-quiz.dev", "quiz-site.relay.example-quiz.dev"]);
+      const left = server.state.routes.filter((r) => r.deploymentGroup === "grp-shop");
+      expect(left.map((r) => r.hostname)).toEqual(["shop.relay.example.net", "shop-site.relay.example.net"]);
       expect(left.every((r) => r.isPrimary)).toBe(true);
     });
   });
 
   it("blocks removing the last hostname and offers to delete the deployment (E21)", async () => {
     const { user } = mountApp("demo");
-    const dialog = await openRoute(user, "rt-5"); // notes: a single address
+    const dialog = await openRoute(user, "rt-5"); // chat: a single address
     const aliases = (await within(dialog).findByRole("heading", { name: "Addresses" })).closest("section")!;
     await user.click(within(aliases).getByRole("button", { name: "Remove" }));
     const confirm = (await screen.findAllByRole("dialog")).at(-1)!;
@@ -101,10 +101,10 @@ describe("route detail (F3)", () => {
     await user.click(await within(dialog).findByRole("button", { name: "Delete app…" }));
     const confirm = (await screen.findAllByRole("dialog")).at(-1)!;
     expect(within(confirm).getByText(/will stop working right away/)).toBeInTheDocument();
-    expect(within(confirm).getByText("notes.proxy.example.com")).toBeInTheDocument();
-    expect(within(confirm).getByText("notes-site.proxy.example.com")).toBeInTheDocument();
+    expect(within(confirm).getByText("chat.proxy.example.com")).toBeInTheDocument();
+    expect(within(confirm).getByText("chat-site.proxy.example.com")).toBeInTheDocument();
     await user.click(within(confirm).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(server.state.routes.some((r) => r.deploymentGroup === "grp-notes")).toBe(false));
+    await waitFor(() => expect(server.state.routes.some((r) => r.deploymentGroup === "grp-chat")).toBe(false));
   });
 });
 
