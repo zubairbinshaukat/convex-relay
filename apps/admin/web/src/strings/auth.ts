@@ -1,5 +1,11 @@
 export const auth = {
   loading: "Checking your session…",
+  brand: {
+    tagline: "Your Convex apps, reachable from every network.",
+    body: "Some internet providers block connections to Convex. Convex Relay gives each app an address on your own domain that gets through.",
+    points: ["Your own address for every app", "Secure padlock set up for you", "Nothing to install in your app"],
+    pointsLabel: "What you get",
+  },
   login: {
     title: "Sign in",
     subtitle: "Use your username, password and the 6-digit code from your authenticator app.",
@@ -49,6 +55,7 @@ export const auth = {
     confirmCodeLabel: "Enter the 6-digit code it shows",
     confirmCodeHint: "This proves the app is linked correctly.",
     codesTitle: "Save your backup codes",
+    phoneLabel: "Scan with your phone",
     codesBody: "If you lose your phone, each code lets you sign in once. They are shown only now. Store them somewhere safe, like a password manager.",
     codesCopy: "Copy all codes",
     codesDownload: "Download as a file",

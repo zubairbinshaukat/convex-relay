@@ -1,6 +1,6 @@
 import { convexUrls, parseDeploymentInput } from "@convex-relay/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, RefreshCw, Trash2 } from "lucide-react";
+import { BookOpen, Globe, Plug, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, isConflict } from "../../api/client";
 import { api } from "../../api/endpoints";
@@ -16,6 +16,7 @@ import { Dialog } from "../../ui/Dialog";
 import { ErrorMessage } from "../../ui/Errors";
 import { Callout, Field, Input, Select, Skeleton, Switch } from "../../ui/primitives";
 import { EchBadge, StatusBadge } from "../../ui/StatusBadge";
+import { ProgressRing, RequestPath } from "../../ui/visuals";
 import { Tab, TabList, TabPanel, Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
 import { useZoneActions, useZoneList } from "../domains/hooks";
@@ -133,6 +134,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
   const pending = ["pending_dns", "pending_cert", "provisioning"].includes(route.status);
   const lastChecked = checks.map((c) => c.at).filter((x): x is string => !!x).sort().pop() ?? route.lastCheckedAt;
   const saveError = save.error && !isConflict(save.error) ? save.error : null;
+  const okChecks = checks.filter((c) => c.state === "ok").length;
 
   return (
     <div className="space-y-8">
@@ -173,10 +175,17 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
         </Callout>
       ) : null}
 
-      {/* Health */}
-      <section aria-labelledby="health-title" className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
+      {/* Overview: the path this app's requests take, and how healthy it is */}
+      <section aria-labelledby="health-title" className="space-y-4 rounded-3xl border border-line bg-surface p-4 shadow-card sm:p-5">
+        <RequestPath
+          state={route.status === "active" ? "flowing" : route.status === "error" ? "blocked" : route.status === "disabled" ? "paused" : "waiting"}
+          blockedAt={0}
+          details={[undefined, (entries.find((e) => e.isPrimary) ?? entries[0])?.cloud.hostname ?? route.hostname, deploymentName(route.targetUrl)]}
+          label={S.routes.detail.pathLabel(route.hostname, deploymentName(route.targetUrl))}
+        />
+        <div className="flex flex-wrap items-center gap-4 border-t border-line pt-4">
+          <ProgressRing value={okChecks} total={checks.length} label={S.routes.detail.healthScore(okChecks, checks.length)} tone={okChecks === checks.length ? "ok" : checks.some((c) => c.state === "failed") ? "bad" : "primary"} />
+          <div className="min-w-0 flex-1 basis-40">
             <h3 id="health-title" className="text-xl">{S.routes.detail.healthTitle}</h3>
             <p className="text-sm text-muted">{S.routes.detail.healthHelp} {lastChecked ? S.routes.detail.lastChecked(timeAgo(lastChecked, now)) : S.routes.neverChecked}</p>
           </div>
@@ -188,11 +197,10 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
         {pending ? <p className="text-sm text-muted">{S.routes.pendingNote} {S.common.liveWithin60}</p> : null}
         {check.error ? <ErrorMessage error={check.error} /> : null}
       </section>
-
       {/* External domain records */}
       {dnsRecords ? (
         <section aria-labelledby="guide-title" className="space-y-3">
-          <h3 id="guide-title" className="text-xl">{S.routes.detail.guideTitle}</h3>
+          <h3 id="guide-title" className="flex items-center gap-2 text-xl"><Globe aria-hidden className="size-5 text-primary" />{S.routes.detail.guideTitle}</h3>
           <p className="text-sm text-muted">{S.routes.detail.guideBody}</p>
           <DnsRecordsSummary card={dnsRecords} />
           <Button icon={<BookOpen aria-hidden className="size-4" />} variant={route.status === "pending_dns" ? "primary" : "secondary"} onClick={() => nav.open({ type: "guide", routeId: route.id })}>
@@ -204,7 +212,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
       {/* Connect */}
       <section aria-labelledby="connect-title" className="space-y-3">
         <div>
-          <h3 id="connect-title" className="text-xl">{S.routes.detail.connectTitle}</h3>
+          <h3 id="connect-title" className="flex items-center gap-2 text-xl"><Plug aria-hidden className="size-5 text-primary" />{S.routes.detail.connectTitle}</h3>
           <p className="text-sm text-muted">{S.routes.detail.connectHelp}</p>
         </div>
         {entries.length > 1 ? (
@@ -238,7 +246,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
 
       {/* Settings */}
       <section aria-labelledby="settings-title" className="space-y-4">
-        <h3 id="settings-title" className="text-xl">{S.routes.detail.settingsTitle}</h3>
+        <h3 id="settings-title" className="flex items-center gap-2 text-xl"><SlidersHorizontal aria-hidden className="size-5 text-primary" />{S.routes.detail.settingsTitle}</h3>
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -256,7 +264,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
           {saveError ? <ErrorMessage error={saveError} /> : null}
           <Button type="submit" variant="primary" loading={save.isPending} disabled={!dirty || !targetName}>{S.routes.detail.saveChanges}</Button>
         </form>
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3.5">
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-3.5 shadow-card">
           <div>
             <p className="font-semibold">{S.routes.detail.enabledLabel}</p>
             <p className="text-sm text-muted">{S.routes.detail.enabledHelp}</p>
@@ -269,7 +277,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetail; nav: LocationAp
       <p className="text-sm text-muted">{S.routes.detail.note}</p>
 
       {/* Danger zone */}
-      <section aria-labelledby="danger-title" className="space-y-3 rounded-2xl border border-bad/40 p-4">
+      <section aria-labelledby="danger-title" className="space-y-3 rounded-2xl border border-bad/40 bg-bad-bg/30 p-4">
         <h3 id="danger-title" className="text-xl text-bad">{S.routes.detail.dangerTitle}</h3>
         <p className="text-sm">{S.routes.detail.dangerBody}</p>
         <Button variant="danger" icon={<Trash2 aria-hidden className="size-4" />} onClick={() => setDeleting(true)}>{S.routes.detail.delete}</Button>

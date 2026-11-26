@@ -1,6 +1,6 @@
 import { parseDeploymentInput } from "@convex-relay/shared";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
+import { ArrowRight, Globe, Lock } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ApiError, isRateLimited } from "../../api/client";
 import { api } from "../../api/endpoints";
@@ -18,6 +18,7 @@ import { Dialog } from "../../ui/Dialog";
 import { ErrorMessage } from "../../ui/Errors";
 import { Jargon } from "../../ui/Popover";
 import { Callout, Field, Input, Pill } from "../../ui/primitives";
+import { Celebration, RequestPath, Stepper } from "../../ui/visuals";
 import { useDomainChoices } from "./useDomainChoices";
 import { HealthChecklist } from "./HealthChecklist";
 
@@ -33,6 +34,40 @@ interface Draft {
 
 const EMPTY: Draft = { step: 0, domainId: "", name: "", target: "", label: "", includeSite: true, saveAnyway: false };
 const DRAFT_KEY = "draft.add";
+
+/** A drawn browser address bar showing the address being built; the typed name is highlighted. Decorative. */
+function AddressBar({ host, name, muted }: { host: string | null; name: string; muted?: string }) {
+  const rest = host && host.startsWith(`${name}.`) ? host.slice(name.length) : null;
+  return (
+    <div aria-hidden className="mock-window">
+      <div className="mock-bar">
+        <i />
+        <i />
+        <i />
+        <div className="ml-2 flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-surface px-2.5 font-mono text-sm">
+          <Lock className={cn("size-3.5 shrink-0", host ? "text-ok" : "text-muted")} />
+          {host ? (
+            <span className="min-w-0 break-all">
+              <span className="text-muted">https://</span>
+              {rest !== null ? (
+                <>
+                  <span className="rounded bg-accent-soft px-0.5 font-bold text-accent">{name}</span>
+                  <span>{rest}</span>
+                </>
+              ) : (
+                <span>{host}</span>
+              )}
+            </span>
+          ) : (
+            <span className="text-muted">
+              https://<span className="anim-caret ml-px inline-block h-4 w-0.5 translate-y-0.5 bg-ink" />{muted}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /**
  * F2: Domain -> Name -> Target -> Review & Create, then a live progress checklist.
@@ -155,6 +190,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
   // ---------------------------------------------------------------- steps
   const step = draft.step;
   const total = S.routes.add.steps.length;
+  const typedName = draft.name.trim().toLowerCase();
   const reviewItems: [string, string][] = [
     [S.routes.add.reviewRows.domain, domain?.name ?? ""],
     [S.routes.add.reviewRows.main, preview.ok ? preview.cloud : ""],
@@ -178,7 +214,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
           <div className="flex gap-3">
             {step > 0 ? <Button onClick={() => patch({ step: step - 1 })}>{S.routes.add.back}</Button> : null}
             {step < total - 1 ? (
-              <Button variant="primary" disabled={blocker !== null} aria-describedby="add-blocker" onClick={() => patch({ step: step + 1 })}>
+              <Button variant="primary" disabled={blocker !== null} aria-describedby="add-blocker" onClick={() => patch({ step: step + 1 })} icon={<ArrowRight aria-hidden className="size-4" />} className="flex-row-reverse">
                 {S.routes.add.next}
               </Button>
             ) : (
@@ -190,13 +226,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
         </div>
       }
     >
-      <ol className="mb-6 flex gap-2" aria-hidden>
-        {S.routes.add.steps.map((name, i) => (
-          <li key={name} className="flex-1">
-            <span className={cn("block h-1.5 rounded-full", i <= step ? "bg-primary" : "bg-line")} />
-          </li>
-        ))}
-      </ol>
+      <Stepper steps={S.routes.add.steps} current={step} label={S.routes.add.stepOf(step + 1, total, S.routes.add.steps[step] ?? "")} className="mb-7" />
 
       {restored ? (
         <Callout tone="info" className="mb-5" actions={<Button size="sm" onClick={startOver}>{S.routes.add.discardDraft}</Button>}>
@@ -209,121 +239,148 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
         if (hit) nav.open({ type: "route", id: hit.id });
       }} previewHost={preview.ok ? preview.cloud : null} /> : null}
 
-      {step === 0 ? (
-        <section className="space-y-4" aria-labelledby="add-step-domain">
-          <h3 id="add-step-domain" className="text-xl">{S.routes.add.domainTitle}</h3>
-          <p className="text-sm text-muted">{S.routes.add.domainHelp}</p>
-          {choices.items.length === 0 && !choices.isLoading ? (
-            <Callout tone="warn" title={S.routes.add.noDomains} actions={<Button size="sm" onClick={() => nav.goSection("domains")}>{S.routes.add.goDomains}</Button>} />
-          ) : (
-            <fieldset className="space-y-2">
-              <legend className="sr-only">{S.routes.add.domainLabel}</legend>
-              {choices.items.map((c, i) => (
-                <label key={c.id} className={cn("flex min-h-14 cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition-colors", draft.domainId === c.id ? "border-primary bg-primary-soft" : "border-line bg-surface hover:bg-surface-2")}>
-                  <input type="radio" name="domain" className="mt-1 size-5 accent-(--primary)" data-autofocus={i === 0 ? true : undefined} checked={draft.domainId === c.id} onChange={() => patch({ domainId: c.id })} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-semibold break-all">{c.name}</span>
-                    <span className="block text-sm text-muted">{S.routes.add.domainMode[c.mode]} · {c.proxyBase}</span>
-                  </span>
-                  {c.ech === "on" ? <Pill tone="warn">{S.routes.add.echOnShort}</Pill> : c.ech === "off" ? <Pill tone="ok">{S.routes.add.echOkShort}</Pill> : null}
-                </label>
-              ))}
-            </fieldset>
-          )}
-          {domain?.ech === "on" ? <Callout tone="warn">{S.routes.add.domainEchWarn(domain.name)}</Callout> : null}
-        </section>
-      ) : null}
-
-      {step === 1 ? (
-        <section className="space-y-5" aria-labelledby="add-step-name">
-          <h3 id="add-step-name" className="text-xl">{S.routes.add.nameTitle}</h3>
-          <Field label={S.routes.add.nameLabel} hint={S.routes.add.nameHelp} error={existing ? S.routes.add.hostnameTaken : (nameError ?? emptyNameError)} labelExtra={<Jargon term="hostname" />}>
-            {(p) => (
-              <Input {...p} data-autofocus placeholder={S.routes.add.namePlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={draft.name} onBlur={() => setTouchedName(true)} onChange={(e) => patch({ name: e.target.value })} />
+      <div key={step} className="anim-rise">
+        {step === 0 ? (
+          <section className="space-y-4" aria-labelledby="add-step-domain">
+            <h3 id="add-step-domain" className="text-2xl">{S.routes.add.domainTitle}</h3>
+            <p className="text-sm text-muted">{S.routes.add.domainHelp}</p>
+            {choices.items.length === 0 && !choices.isLoading ? (
+              <Callout tone="warn" title={S.routes.add.noDomains} actions={<Button size="sm" onClick={() => nav.goSection("domains")}>{S.routes.add.goDomains}</Button>} />
+            ) : (
+              <fieldset className="grid gap-2.5">
+                <legend className="sr-only">{S.routes.add.domainLabel}</legend>
+                {choices.items.map((c, i) => {
+                  const on = draft.domainId === c.id;
+                  return (
+                    <label key={c.id} className={cn("flex min-h-16 cursor-pointer items-center gap-3.5 rounded-2xl border p-3.5 transition-[border-color,background-color,box-shadow]", on ? "border-primary bg-primary-soft shadow-[0_0_0_3px_var(--primary-soft)]" : "border-line bg-surface hover:border-line-strong")}>
+                      <input type="radio" name="domain" className="size-5 accent-(--primary)" data-autofocus={i === 0 ? true : undefined} checked={on} onChange={() => patch({ domainId: c.id })} />
+                      <span aria-hidden className={cn("flex size-10 shrink-0 items-center justify-center rounded-xl", on ? "bg-primary text-on-primary" : "bg-surface-2 text-primary")}><Globe className="size-5" /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold break-all">{c.name}</span>
+                        <span className="block text-sm text-muted">{S.routes.add.domainMode[c.mode]} · <span className="font-mono">{c.proxyBase}</span></span>
+                      </span>
+                      {c.ech === "on" ? <Pill tone="warn">{S.routes.add.echOnShort}</Pill> : c.ech === "off" ? <Pill tone="ok">{S.routes.add.echOkShort}</Pill> : null}
+                    </label>
+                  );
+                })}
+              </fieldset>
             )}
-          </Field>
-          {existing ? (
-            <Button size="sm" onClick={() => nav.open({ type: "route", id: existing.id })}>{S.routes.add.openExisting}</Button>
-          ) : null}
-          <div className="rounded-2xl border border-line bg-surface-2/60 p-4" aria-live="polite">
-            <p className="text-xs font-semibold tracking-wide text-muted uppercase">{S.routes.add.previewMain}</p>
-            <p className="mt-0.5 font-mono text-[0.95rem] break-all">{preview.ok ? preview.cloud : <span className="text-muted">{S.routes.add.previewNone}</span>}</p>
-            {draft.includeSite ? (
-              <>
-                <p className="mt-3 text-xs font-semibold tracking-wide text-muted uppercase">{S.routes.add.previewSite}</p>
-                <p className="mt-0.5 font-mono text-[0.95rem] break-all">{preview.ok && preview.site ? preview.site : <span className="text-muted">{S.routes.add.previewNone}</span>}</p>
-              </>
-            ) : null}
-          </div>
-          <Field label={S.routes.add.labelLabel} hint={S.routes.add.labelHint} optional={S.common.optional}>
-            {(p) => <Input {...p} maxLength={80} value={draft.label} onChange={(e) => patch({ label: e.target.value })} />}
-          </Field>
-        </section>
-      ) : null}
+            {domain?.ech === "on" ? <Callout tone="warn">{S.routes.add.domainEchWarn(domain.name)}</Callout> : null}
+          </section>
+        ) : null}
 
-      {step === 2 ? (
-        <section className="space-y-5" aria-labelledby="add-step-target">
-          <h3 id="add-step-target" className="text-xl">{S.routes.add.targetTitle}</h3>
-          <Field
-            label={S.routes.add.targetLabel}
-            hint={S.routes.add.targetHelp}
-            labelExtra={<Jargon term="convex" />}
-            error={draft.target.trim() !== "" && !deployment ? S.routes.add.targetInvalid : undefined}
-          >
-            {(p) => <Input {...p} data-autofocus placeholder={S.routes.add.targetPlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={draft.target} onChange={(e) => patch({ target: e.target.value, saveAnyway: false })} />}
-          </Field>
-
-          <div aria-live="polite">
-            {deployment && probing ? (
-              <p className="flex items-center gap-2 text-sm text-muted"><Loader2 aria-hidden className="size-4 anim-spin" />{S.routes.add.probing}</p>
+        {step === 1 ? (
+          <section className="space-y-5" aria-labelledby="add-step-name">
+            <h3 id="add-step-name" className="text-2xl">{S.routes.add.nameTitle}</h3>
+            <Field label={S.routes.add.nameLabel} hint={S.routes.add.nameHelp} error={existing ? S.routes.add.hostnameTaken : (nameError ?? emptyNameError)} labelExtra={<Jargon term="hostname" />}>
+              {(p) => (
+                <Input {...p} data-autofocus placeholder={S.routes.add.namePlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="font-mono text-lg" value={draft.name} onBlur={() => setTouchedName(true)} onChange={(e) => patch({ name: e.target.value })} />
+              )}
+            </Field>
+            {existing ? (
+              <Button size="sm" onClick={() => nav.open({ type: "route", id: existing.id })}>{S.routes.add.openExisting}</Button>
             ) : null}
-            {deployment && !probing && probe.data && probeOk ? (
-              <Callout tone="ok" title={S.routes.add.probeOk}>{S.routes.add.probeOkBody(deployment)}</Callout>
-            ) : null}
-            {probeFailed ? (
-              <Callout tone="warn" title={S.routes.add.probeFail}>
-                <p>{probe.isError ? (probe.error instanceof ApiError ? `${probe.error.message} ${probe.error.hint}` : S.common.networkDown) : S.routes.add.probeFailBody}</p>
-                <label className="mt-3 flex min-h-11 cursor-pointer items-start gap-3 font-semibold">
-                  <input type="checkbox" className="mt-0.5 size-5 accent-(--primary)" checked={draft.saveAnyway} onChange={(e) => patch({ saveAnyway: e.target.checked })} />
-                  <span>{S.routes.add.saveAnyway}<span className="block font-normal text-ink/80">{S.routes.add.saveAnywayBody}</span></span>
-                </label>
-              </Callout>
-            ) : null}
-          </div>
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold tracking-[0.12em] text-muted uppercase">{S.routes.add.previewTitle}</p>
+              <AddressBar host={preview.ok ? preview.cloud : null} name={typedName} muted={domain ? `….${domain.proxyBase}` : ""} />
+              {draft.includeSite ? <AddressBar host={preview.ok ? preview.site : null} name={`${typedName}-site`} muted={domain ? `…-site.${domain.proxyBase}` : ""} /> : null}
+              <dl className="grid gap-x-4 gap-y-1 rounded-2xl bg-surface-2/60 px-4 py-3 text-sm sm:grid-cols-[auto_1fr]" aria-live="polite">
+                <dt className="text-muted">{S.routes.add.previewMain}</dt>
+                <dd className="font-mono break-all">{preview.ok ? preview.cloud : <span className="text-muted">{S.routes.add.previewNone}</span>}</dd>
+                {draft.includeSite ? (
+                  <>
+                    <dt className="text-muted">{S.routes.add.previewSite}</dt>
+                    <dd className="font-mono break-all">{preview.ok && preview.site ? preview.site : <span className="text-muted">{S.routes.add.previewNone}</span>}</dd>
+                  </>
+                ) : null}
+              </dl>
+            </div>
+            <Field label={S.routes.add.labelLabel} hint={S.routes.add.labelHint} optional={S.common.optional}>
+              {(p) => <Input {...p} maxLength={80} value={draft.label} onChange={(e) => patch({ label: e.target.value })} />}
+            </Field>
+          </section>
+        ) : null}
 
-          <label className="flex min-h-11 cursor-pointer items-start gap-3">
-            <input type="checkbox" className="mt-1 size-5 accent-(--primary)" checked={draft.includeSite} onChange={(e) => patch({ includeSite: e.target.checked })} />
-            <span>
-              <span className="font-semibold">{S.routes.add.includeSite}</span> <Jargon term="convexSite" />
-              <span className="block text-sm text-muted">{S.routes.add.includeSiteHint}</span>
-            </span>
-          </label>
-        </section>
-      ) : null}
+        {step === 2 ? (
+          <section className="space-y-5" aria-labelledby="add-step-target">
+            <h3 id="add-step-target" className="text-2xl">{S.routes.add.targetTitle}</h3>
+            <Field
+              label={S.routes.add.targetLabel}
+              hint={S.routes.add.targetHelp}
+              labelExtra={<Jargon term="convex" />}
+              error={draft.target.trim() !== "" && !deployment ? S.routes.add.targetInvalid : undefined}
+            >
+              {(p) => <Input {...p} data-autofocus placeholder={S.routes.add.targetPlaceholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className="font-mono" value={draft.target} onChange={(e) => patch({ target: e.target.value, saveAnyway: false })} />}
+            </Field>
 
-      {step === 3 ? (
-        <section className="space-y-5" aria-labelledby="add-step-review">
-          <h3 id="add-step-review" className="text-xl">{S.routes.add.reviewTitle}</h3>
-          <dl className="divide-y divide-line rounded-2xl border border-line bg-surface">
-            {reviewItems.map(([k, v]) => (
-              <div key={k} className="flex flex-col gap-0.5 px-4 py-3 sm:flex-row sm:gap-4">
-                <dt className="text-sm text-muted sm:w-40 sm:shrink-0">{k}</dt>
-                <dd className="font-mono text-sm break-all">{v}</dd>
+            {deployment ? (
+              <div className={cn("rounded-2xl border p-4 transition-colors", probing ? "border-info/30 bg-info-bg/40" : probeOk && probe.data ? "border-ok/30 bg-ok-bg/50" : probeFailed ? "border-warn/40 bg-warn-bg/40" : "border-line bg-surface")}>
+                <RequestPath
+                  compact
+                  state={probing ? "waiting" : probeOk && probe.data ? "flowing" : probeFailed ? "blocked" : "idle"}
+                  blockedAt={1}
+                  details={[undefined, preview.ok ? preview.cloud : undefined, `${deployment}.convex.cloud`]}
+                  label={S.routes.add.probeWaitingLabel}
+                />
               </div>
-            ))}
-          </dl>
-          {draft.saveAnyway && probeFailed ? <Callout tone="warn">{S.routes.add.saveAnywayBody}</Callout> : null}
-          {domain?.ech === "on" ? <Callout tone="warn">{S.routes.add.domainEchWarn(domain.name)}</Callout> : null}
-          <p className="text-sm text-muted">{S.common.liveWithin60}</p>
-        </section>
-      ) : null}
+            ) : null}
+
+            <div aria-live="polite">
+              {deployment && probing ? (
+                <p className="flex items-center gap-2 text-sm text-muted"><span aria-hidden className="dot dot-live text-info" />{S.routes.add.probing}</p>
+              ) : null}
+              {deployment && !probing && probe.data && probeOk ? (
+                <Callout tone="ok" title={S.routes.add.probeOk}>{S.routes.add.probeOkBody(deployment)}</Callout>
+              ) : null}
+              {probeFailed ? (
+                <Callout tone="warn" title={S.routes.add.probeFail}>
+                  <p>{probe.isError ? (probe.error instanceof ApiError ? `${probe.error.message} ${probe.error.hint}` : S.common.networkDown) : S.routes.add.probeFailBody}</p>
+                  <label className="mt-3 flex min-h-11 cursor-pointer items-start gap-3 font-semibold">
+                    <input type="checkbox" className="mt-0.5 size-5 accent-(--primary)" checked={draft.saveAnyway} onChange={(e) => patch({ saveAnyway: e.target.checked })} />
+                    <span>{S.routes.add.saveAnyway}<span className="block font-normal text-ink/80">{S.routes.add.saveAnywayBody}</span></span>
+                  </label>
+                </Callout>
+              ) : null}
+            </div>
+
+            <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-line bg-surface p-3.5">
+              <input type="checkbox" className="mt-1 size-5 accent-(--primary)" checked={draft.includeSite} onChange={(e) => patch({ includeSite: e.target.checked })} />
+              <span>
+                <span className="font-semibold">{S.routes.add.includeSite}</span> <Jargon term="convexSite" />
+                <span className="block text-sm text-muted">{S.routes.add.includeSiteHint}</span>
+              </span>
+            </label>
+          </section>
+        ) : null}
+
+        {step === 3 ? (
+          <section className="space-y-5" aria-labelledby="add-step-review">
+            <h3 id="add-step-review" className="text-2xl">{S.routes.add.reviewTitle}</h3>
+            <div className="rounded-3xl border border-line bg-surface p-4 sm:p-5">
+              <p className="mb-4 text-xs font-bold tracking-[0.12em] text-muted uppercase">{S.routes.add.reviewPathTitle}</p>
+              <RequestPath details={[undefined, preview.ok ? preview.cloud : undefined, deployment ?? undefined]} state={draft.saveAnyway && probeFailed ? "blocked" : "flowing"} blockedAt={1} />
+            </div>
+            <dl className="divide-y divide-line rounded-2xl border border-line bg-surface">
+              {reviewItems.map(([k, v]) => (
+                <div key={k} className="flex flex-col gap-0.5 px-4 py-3 sm:flex-row sm:gap-4">
+                  <dt className="text-sm text-muted sm:w-40 sm:shrink-0">{k}</dt>
+                  <dd className="font-mono text-sm break-all">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            {draft.saveAnyway && probeFailed ? <Callout tone="warn">{S.routes.add.saveAnywayBody}</Callout> : null}
+            {domain?.ech === "on" ? <Callout tone="warn">{S.routes.add.domainEchWarn(domain.name)}</Callout> : null}
+            <p className="text-sm text-muted">{S.common.liveWithin60}</p>
+          </section>
+        ) : null}
+      </div>
     </Dialog>
   );
 }
 
 function ServerError({ error, previewHost, onOpenExisting }: { error: ApiError; previewHost: string | null; onOpenExisting: (host: string) => void }) {
   return (
-    <div className="mb-5 space-y-2">
+    <div className="anim-wiggle mb-5 space-y-2">
       <Callout tone="bad" urgent title={S.routes.add.createFailed}>
         <p className="font-semibold">{error.message}</p>
         <p>{isRateLimited(error) ? S.common.rateLimited(error.retryAfter) : error.hint}</p>
@@ -349,21 +406,27 @@ function Progress({ created }: { created: DeploymentCreateResponse }) {
   const done = route.status === "active";
   const site = created.routes.find((r) => r.kind === "site");
   const lines = envLines(first.hostname, site?.hostname ?? null);
+  const okCount = checks.filter((c) => c.state === "ok").length;
 
   return (
-    <div className="space-y-5" aria-live="polite">
+    <div className="space-y-6" aria-live="polite">
       {done ? (
-        <Callout tone="ok" title={S.routes.add.done}>{S.routes.add.doneBody}</Callout>
+        <Celebration title={S.routes.add.done} body={S.routes.add.doneBody} />
       ) : (
-        <Callout tone="info" title={S.routes.add.stillWaiting}>{S.routes.pendingNote}</Callout>
+        <div className="rounded-3xl border border-info/30 bg-info-bg/60 p-5">
+          <RequestPath state="waiting" details={[undefined, first.hostname, undefined]} />
+          <p className="mt-4 font-semibold">{S.routes.add.stillWaiting}</p>
+          <p className="text-sm text-ink/85">{S.routes.pendingNote}</p>
+          <div aria-hidden className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface">
+            <div className={cn("h-full rounded-full bg-info transition-[width] duration-700", ["w-1/12", "w-1/4", "w-1/2", "w-3/4", "w-11/12", "w-full"][Math.min(5, okCount + 1)])} />
+          </div>
+        </div>
       )}
       <HealthChecklist checks={checks} label={S.routes.detail.healthTitle} />
       <p className="text-sm text-muted">{created.note}</p>
       {detail.isError ? <ErrorMessage error={detail.error} onRetry={() => void detail.refetch()} /> : null}
-      <div className="space-y-3">
-        <CopyBlock label={S.routes.detail.envFor("Vite")} value={lines.vite} hint={S.routes.detail.envHint} />
-      </div>
-      {done ? <p className="flex items-center gap-2 text-sm font-semibold text-ok"><CheckCircle2 aria-hidden className="size-5" />{S.routes.status.active.label}</p> : <p className="flex items-center gap-2 text-sm text-muted"><AlertTriangle aria-hidden className="size-4" />{S.routes.status[route.status].explain}</p>}
+      <CopyBlock label={S.routes.detail.envFor("Vite")} value={lines.vite} hint={S.routes.detail.envHint} />
+      {!done ? <p className="text-sm text-muted">{S.routes.status[route.status].explain}</p> : null}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { MIN_PASSWORD_LENGTH } from "@convex-relay/shared";
-import { Check, Download } from "lucide-react";
+import { Check, Download, ScanLine } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "../../api/client";
 import { api } from "../../api/endpoints";
@@ -10,6 +10,7 @@ import { cn } from "../../ui/cn";
 import { CopyButton } from "../../ui/Copy";
 import { Callout, Field, Input } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
+import { Stepper } from "../../ui/visuals";
 import { useAuth } from "./AuthContext";
 import { AuthLayout } from "./LoginScreen";
 import { QrCode } from "./QrCode";
@@ -27,19 +28,9 @@ export function passwordStrength(password: string): Strength {
 
 const STRENGTH_TONE: Record<Strength, string> = { weak: "bg-bad", fair: "bg-warn", good: "bg-info", strong: "bg-ok" };
 
-function Stepper({ step }: { step: number }) {
-  return (
-    <ol className="mb-6 flex items-center gap-2" aria-label={S.auth.setup.stepOf(step + 1, S.auth.setup.steps[step] ?? "")}>
-      {S.auth.setup.steps.map((name, i) => (
-        <li key={name} aria-current={i === step ? "step" : undefined} className="flex flex-1 flex-col gap-1.5">
-          <span className={cn("h-1.5 rounded-full", i <= step ? "bg-primary" : "bg-line")} />
-          <span className={cn("text-xs", i === step ? "font-semibold text-ink" : "text-muted max-sm:sr-only")}>{name}</span>
-        </li>
-      ))}
-    </ol>
-  );
+function SetupStepper({ step }: { step: number }) {
+  return <Stepper steps={S.auth.setup.steps} current={step} label={S.auth.setup.stepOf(step + 1, S.auth.setup.steps[step] ?? "")} className="mb-7" />;
 }
-
 export function SetupWizard() {
   const auth = useAuth();
   const toast = useToast();
@@ -120,7 +111,7 @@ export function SetupWizard() {
 
   return (
     <AuthLayout title={S.auth.setup.title} subtitle={step === 0 ? S.auth.setup.subtitle : undefined}>
-      <Stepper step={step} />
+      <SetupStepper step={step} />
 
       {step === 0 ? (
         <form
@@ -182,7 +173,11 @@ export function SetupWizard() {
           <h2 className="text-xl">{S.auth.setup.scanTitle}</h2>
           <p className="text-sm text-muted">{S.auth.setup.scanBody}</p>
           <div className="flex justify-center">
-            <QrCode text={ticket.otpauthUri} label={S.auth.setup.qrLabel} />
+            <div className="relative rounded-[2.25rem] border-[6px] border-ink/85 bg-surface-2 px-4 pt-7 pb-5 shadow-lift">
+              <span aria-hidden className="absolute top-2.5 left-1/2 h-1.5 w-12 -translate-x-1/2 rounded-full bg-ink/70" />
+              <QrCode text={ticket.otpauthUri} label={S.auth.setup.qrLabel} className="size-48" />
+              <p aria-hidden className="mt-3 flex items-center justify-center gap-1.5 text-xs font-semibold text-muted"><ScanLine className="size-4" />{S.auth.setup.phoneLabel}</p>
+            </div>
           </div>
           <details className="rounded-xl border border-line px-4 py-3 text-sm">
             <summary className="min-h-6 cursor-pointer font-semibold">{S.auth.setup.cantScan}</summary>
@@ -206,9 +201,12 @@ export function SetupWizard() {
         <div className="space-y-5">
           <h2 className="text-xl">{S.auth.setup.codesTitle}</h2>
           <p className="text-sm text-muted">{S.auth.setup.codesBody}</p>
-          <ul className="grid grid-cols-1 gap-2 rounded-2xl border border-line bg-surface-2/60 p-4 font-mono text-sm min-[420px]:grid-cols-2" aria-label={S.auth.setup.codesTitle}>
-            {codes.map((c) => (
-              <li key={c} className="select-all">{c}</li>
+          <ul className="stagger grid grid-cols-1 gap-2 rounded-2xl border-2 border-dashed border-line-strong bg-surface-2/50 p-3 font-mono text-sm min-[400px]:grid-cols-2" aria-label={S.auth.setup.codesTitle}>
+            {codes.map((c, i) => (
+              <li key={c} className="flex items-center gap-2 rounded-xl bg-surface px-3 py-2 select-all">
+                <span aria-hidden className="text-xs text-muted">{String(i + 1).padStart(2, "0")}</span>
+                <span className="font-semibold tracking-wide">{c}</span>
+              </li>
             ))}
           </ul>
           <div className="flex flex-wrap gap-2">
