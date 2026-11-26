@@ -1,0 +1,17 @@
+{
+  "name": "@convex-relay/admin",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply relay_db --local",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@convex-relay/shared": "workspace:*",
+    "hono": "4.13.22",
+    "zod": "4.6.6"
+  }
+}

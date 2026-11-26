@@ -1,0 +1,6 @@
+# Local development only. Copy to .dev.vars (git-ignored). Never put real secrets in this file.
+# Values here also override [vars] from wrangler.toml during `wrangler dev`.
+ADMIN_HOST=localhost:8787
+CF_API_TOKEN=local-dev-placeholder-not-a-real-token
+SETUP_TOKEN=local-dev-setup-token-change-me-0123456789abcdef
+SESSION_SECRET=local-dev-session-secret-change-me-0123456789abcdef

@@ -1,0 +1,36 @@
+name = "admin"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+
+# Serve only on the attached Custom Domain, not on admin.<subdomain>.workers.dev.
+workers_dev = false
+preview_urls = false
+
+[vars]
+# REPLACE_ME: your Cloudflare account id (dashboard -> Workers & Pages -> right sidebar).
+CF_ACCOUNT_ID = "REPLACE_ME"
+# Name of the relay Worker that custom domains are attached to (apps/relay/wrangler.toml `name`).
+RELAY_WORKER_NAME = "relay"
+# REPLACE_ME: hostname the admin is served on, no scheme, e.g. "proxy.rulebox.org".
+# The Origin header of every state-changing request must equal https://<ADMIN_HOST> (S6).
+ADMIN_HOST = "REPLACE_ME"
+
+# Secrets are NEVER stored in this file. Set them with `wrangler secret put`:
+#   CF_API_TOKEN    Cloudflare API token (permissions: see PRD section 9, step 3)
+#   SETUP_TOKEN     random, 32+ chars; needed once for first-time /setup
+#   SESSION_SECRET  random, 32+ chars; derives the key that encrypts TOTP secrets
+# For local dev copy .dev.vars.example to .dev.vars (git-ignored).
+
+[[d1_databases]]
+binding = "DB"
+database_name = "relay_db"
+# REPLACE_ME: paste the id printed by `wrangler d1 create relay_db`.
+# Local dev and tests use a simulated D1 and ignore this value.
+database_id = "REPLACE_ME"
+migrations_dir = "../../migrations"
+
+[[kv_namespaces]]
+binding = "RELAY_ROUTES"
+# REPLACE_ME: paste the id printed by `wrangler kv namespace create RELAY_ROUTES`
+# (the same namespace id as in apps/relay/wrangler.toml).
+id = "REPLACE_ME"
