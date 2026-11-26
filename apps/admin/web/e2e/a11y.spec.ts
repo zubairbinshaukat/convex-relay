@@ -27,11 +27,15 @@ for (const scheme of ["light", "dark"] as const) {
     await audit(page, "login");
     await login(page);
     await audit(page, "routes");
-    await page.getByRole("link", { name: "Open details for quiz.proxy.example.com" }).click();
+    await page.getByRole("link", { name: "Open details for shop.proxy.example.com" }).click();
     await audit(page, "route detail");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Add an app" }).click();
     await audit(page, "add drawer");
+    await page.getByRole("radio", { name: /example\.com/ }).check();
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("studio");
+    await audit(page, "add drawer name");
     await page.keyboard.press("Escape");
     for (const section of ["domains", "activity", "settings"]) {
       await page.evaluate((h) => (location.hash = h), `#${section}`);
@@ -43,7 +47,26 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByRole("tab", { name: "Spaceship" }).click();
     await audit(page, "guide provider tab");
     await page.getByRole("button", { name: "Next" }).click();
+    await audit(page, "guide open DNS settings");
+    await page.getByRole("button", { name: "Next" }).click();
     await audit(page, "guide records");
+    await page.getByRole("button", { name: "Next" }).click();
+    await audit(page, "guide check");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => (location.hash = "#route/rt-5"));
+    await audit(page, "route detail while waiting");
+    await ctx.close();
+  });
+
+  test(`first run and setup screens have no automated WCAG AA violations (${scheme})`, async ({ browser }) => {
+    const ctx = await browser.newContext({ colorScheme: scheme, reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage();
+    await page.goto("/?scenario=setup&latency=0");
+    await expect(page.getByRole("heading", { name: "Set up your admin account" })).toBeVisible();
+    await audit(page, "setup wizard");
+    await page.goto("/?scenario=fresh&latency=0");
+    await login(page);
+    await audit(page, "first run");
     await ctx.close();
   });
 }

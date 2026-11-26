@@ -9,12 +9,12 @@ describe("domains (F4)", () => {
     const { user, server } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#domains";
-    const card = (await screen.findByRole("heading", { name: "example-quiz.dev" })).closest("div[aria-label]") as HTMLElement;
+    const card = (await screen.findByRole("heading", { name: "example.net" })).closest("div[aria-label]") as HTMLElement;
     expect(within(card).getByText("ECH is on")).toBeInTheDocument();
     expect(within(card).getByText(/Some internet providers block connections that use it/)).toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "Turn off ECH for example-quiz.dev" }));
+    await user.click(within(card).getByRole("button", { name: "Turn off ECH for example.net" }));
     await within(card).findByText("ECH is off");
-    expect(server.state.zones.find((z) => z.name === "example-quiz.dev")!.ech).toBe("off");
+    expect(server.state.zones.find((z) => z.name === "example.net")!.ech).toBe("off");
   });
 
   it("previews the proxy base live and validates it against the zone", async () => {
@@ -23,7 +23,7 @@ describe("domains (F4)", () => {
     window.location.hash = "#domains";
     const input = (await screen.findAllByLabelText("Address base"))[0]!;
     await user.clear(input);
-    expect(screen.getByText(/would be reached at quiz\.example\.com/)).toBeInTheDocument();
+    expect(screen.getByText(/would be reached at shop\.example\.com/)).toBeInTheDocument();
     await user.type(input, "relay.other.com");
     expect(await screen.findByText("The address base must be example.com or end with .example.com.")).toBeInTheDocument();
   });
@@ -139,28 +139,40 @@ describe("activity (F5)", () => {
   });
 });
 
+/** Provider tiles are named by the provider plus how well its steps were checked, e.g. "Namecheap Checked". */
+const providerTab = (name: string) => new RegExp(`^${name.replace(/[/\\^$*+?.()|[\]{}]/g, "\\$&")}\\s*(Checked|Partly checked|General steps)$`);
+
 describe("external-domain guide", () => {
-  it("has a tab per provider with steps, gotchas, official links and a verification date", async () => {
+  it("has a picker tile per provider, then that provider's steps, gotchas, official links and verification date", async () => {
     const { user } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#domains";
     await user.click(await screen.findByRole("button", { name: "See how the guide works" }));
     const dialog = await screen.findByRole("dialog");
     const tabs = within(dialog).getByRole("tablist", { name: "DNS providers" });
-    const names = within(tabs).getAllByRole("tab").map((t) => t.textContent);
-    for (const p of ["Cloudflare", "Spaceship", "Namecheap", "GoDaddy", "Porkbun", "Hostinger", "Squarespace / Google Domains", "Amazon Route 53", "Other / I don't know"]) expect(names).toContain(p);
+    for (const p of ["Cloudflare", "Spaceship", "Namecheap", "GoDaddy", "Porkbun", "Hostinger", "Squarespace / Google Domains", "Amazon Route 53", "Other / I don't know"]) {
+      expect(within(tabs).getByRole("tab", { name: providerTab(p) })).toBeInTheDocument();
+    }
 
-    await user.click(within(tabs).getByRole("tab", { name: "Namecheap" }));
+    await user.click(within(tabs).getByRole("tab", { name: providerTab("Namecheap") }));
+    expect(within(dialog).getByText("You picked Namecheap")).toBeInTheDocument();
     expect(within(dialog).getAllByText(/Advanced DNS/).length).toBeGreaterThan(0);
     expect(within(dialog).getAllByText(/2026-11-27/).length).toBeGreaterThan(0);
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByText(/Click Manage next to your domain/)).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: /Namecheap: create a CNAME record/ })).toHaveAttribute("href", expect.stringContaining("namecheap.com"));
+    expect(within(dialog).getByText(/Watch out for/)).toBeInTheDocument();
 
-    await user.click(within(tabs).getByRole("tab", { name: "Spaceship" }));
-    expect(within(dialog).getByText("Partly checked")).toBeInTheDocument();
+    // honest labelling stays visible for providers we could only partly check
+    await user.click(within(dialog).getByRole("button", { name: "Back" }));
+    await user.click(within(dialog).getByRole("tab", { name: providerTab("Spaceship") }));
+    expect(within(dialog).getAllByText("Partly checked").length).toBeGreaterThan(0);
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByText("What we could not confirm")).toBeInTheDocument();
     expect(within(dialog).getByText(/refused automated access/)).toBeInTheDocument();
   });
 
-  it("supports arrow-key navigation between tabs", async () => {
+  it("supports arrow-key navigation between provider tiles", async () => {
     const { user } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#domains";
@@ -172,37 +184,47 @@ describe("external-domain guide", () => {
     expect(within(dialog).getAllByRole("tab")[1]).toHaveFocus();
   });
 
-  it("shows records with copy buttons and the short Host name helper, then explains checking", async () => {
+  it("draws each record as the provider's form with copy buttons, the short Host helper and a personal tick", async () => {
     const { user } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#domains";
     await user.click(await screen.findByRole("button", { name: "See how the guide works" }));
     const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("tab", { name: providerTab("Porkbun") }));
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(await within(dialog).findByText("Add these records")).toBeInTheDocument();
+    // the boxes carry the provider's own names (Porkbun calls the value box "Answer")
+    expect(within(dialog).getAllByText("Answer")).toHaveLength(3);
+    expect(within(dialog).getByText("Record 1 of 3")).toBeInTheDocument();
     // short names are on by default: only what to type in the Host box
-    expect(within(dialog).getByText("quiz.proxy")).toBeInTheDocument();
-    expect(within(dialog).getByText("_acme-challenge.quiz.proxy")).toBeInTheDocument();
+    expect(within(dialog).getByText("shop.proxy")).toBeInTheDocument();
+    expect(within(dialog).getByText("_acme-challenge.shop.proxy")).toBeInTheDocument();
     expect(within(dialog).getAllByRole("button", { name: /Copy name/ }).length).toBe(3);
     await user.click(within(dialog).getByLabelText("Show only what to type in the Host box"));
-    expect(within(dialog).getByText("quiz.proxy.example.com")).toBeInTheDocument();
+    expect(within(dialog).getByText("shop.proxy.example.com")).toBeInTheDocument();
+    // ticking a card updates the progress (local only)
+    expect(within(dialog).getByRole("img", { name: "0 of 3 added" })).toBeInTheDocument();
+    await user.click(within(dialog).getAllByLabelText("I added this one")[0]!);
+    expect(within(dialog).getByRole("img", { name: "1 of 3 added" })).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(await within(dialog).findByText(/Checking starts once you have added an app/)).toBeInTheDocument();
   });
 
-  it("drives a real route end to end: pending records become found, then active", async () => {
+  it("drives a real route end to end: pending records become found, then active, then celebrates", async () => {
     const { user, server } = mountApp("demo");
     // an external domain with an app on it
     await loginAsDemo(user);
     const r = await fetch("/api/external-domains", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "myapp.dev", hostZoneId: server.state.zones[0]!.id }) });
     const ext = (await r.json()).domain;
-    await fetch("/api/deployments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ domainId: ext.id, name: "quiz", target: "happy-animal-123", includeSite: false }) });
-    const route = server.state.routes.find((x) => x.hostname === "quiz.proxy.myapp.dev")!;
+    await fetch("/api/deployments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ domainId: ext.id, name: "booking", target: "happy-animal-123", includeSite: false }) });
+    const route = server.state.routes.find((x) => x.hostname === "booking.proxy.myapp.dev")!;
     window.location.hash = `#guide/${route.id}`;
     const dialog = await screen.findByRole("dialog");
-    await user.click(await within(dialog).findByRole("tab", { name: "Namecheap" }));
+    await user.click(await within(dialog).findByRole("tab", { name: providerTab("Namecheap") }));
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    expect(await within(dialog).findByText("quiz.proxy")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(await within(dialog).findByText("booking.proxy")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect((await within(dialog).findAllByText("Not seen yet")).length).toBe(3);
     server.controls.verifyAllRecords();
@@ -210,9 +232,9 @@ describe("external-domain guide", () => {
     expect((await within(dialog).findAllByText("Found")).length).toBe(3);
     expect(await within(dialog).findByText("Everything is active.")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    expect(await within(dialog).findByText(/VITE_CONVEX_URL=https:\/\/quiz\.proxy\.myapp\.dev/)).toBeInTheDocument();
+    expect(await within(dialog).findByText("Your address is live")).toBeInTheDocument();
+    expect(await within(dialog).findByText(/VITE_CONVEX_URL=https:\/\/booking\.proxy\.myapp\.dev/)).toBeInTheDocument();
   });
-
   it("keeps provider data honest: every provider has steps, docs, a date, and unverified ones say so", () => {
     for (const p of PROVIDERS) {
       expect(p.steps.length).toBeGreaterThan(0);

@@ -22,16 +22,16 @@ describe("add an app (F2)", () => {
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
 
     await user.clear(name);
-    await user.type(name, "quiz"); // quiz.proxy.example.com already exists in the demo data
+    await user.type(name, "shop"); // shop.proxy.example.com already exists in the demo data
     expect((await screen.findAllByText("That address is already in use.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Open the existing one" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
 
     await user.clear(name);
-    await user.type(name, "shop");
+    await user.type(name, "studio");
     // live preview of both hostnames
-    expect(screen.getByText("shop.proxy.example.com")).toBeInTheDocument();
-    expect(screen.getByText("shop-site.proxy.example.com")).toBeInTheDocument();
+    expect(screen.getByText("studio.proxy.example.com")).toBeInTheDocument();
+    expect(screen.getByText("studio-site.proxy.example.com")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
   });
 
@@ -39,7 +39,7 @@ describe("add an app (F2)", () => {
     const { user } = mountApp("demo");
     await openAdd(user);
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.type(await screen.findByLabelText(/^Name/), "shop");
+    await user.type(await screen.findByLabelText(/^Name/), "studio");
     await user.click(screen.getByRole("button", { name: "Next" }));
 
     const target = await screen.findByLabelText("Convex deployment");
@@ -77,8 +77,8 @@ describe("add an app (F2)", () => {
     const { user, server } = mountApp("demo", { certSeconds: 0 });
     await openAdd(user);
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.type(await screen.findByLabelText(/^Name/), "shop");
-    await user.type(screen.getByLabelText(/Project name/), "Shop");
+    await user.type(await screen.findByLabelText(/^Name/), "studio");
+    await user.type(screen.getByLabelText(/Project name/), "Studio");
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.type(await screen.findByLabelText("Convex deployment"), "happy-animal-123");
     await screen.findByText("This Convex deployment is running", {}, { timeout: 3000 });
@@ -86,13 +86,13 @@ describe("add an app (F2)", () => {
 
     const review = await screen.findByRole("region", { name: "Check and create" }).catch(() => null);
     void review;
-    expect(await screen.findByText("shop-site.proxy.example.com")).toBeInTheDocument();
+    expect(await screen.findByText("studio-site.proxy.example.com")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create" }));
 
     const list = await screen.findByRole("list", { name: "Health" });
     expect(within(list).getByText("Address registered")).toBeInTheDocument();
     expect(screen.getByText(/Live everywhere within about 60 seconds/)).toBeInTheDocument();
-    expect(screen.getByText(/VITE_CONVEX_URL=https:\/\/shop\.proxy\.example\.com/)).toBeInTheDocument();
+    expect(screen.getByText(/VITE_CONVEX_URL=https:\/\/studio\.proxy\.example\.com/)).toBeInTheDocument();
     expect(server.state.routes.filter((r) => r.deploymentGroup === server.state.routes.at(-1)!.deploymentGroup)).toHaveLength(2);
     expect(window.localStorage.getItem("relay.draft.add")).toBeNull();
   });

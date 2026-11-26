@@ -101,11 +101,11 @@ describe("session expiry (E19)", () => {
   it("returns to login and shows no data when a call answers 401", async () => {
     const { user, server } = mountApp("demo");
     await loginAsDemo(user);
-    await screen.findByText("quiz.proxy.example.com");
+    await screen.findByText("shop.proxy.example.com");
     server.controls.expireSession();
     await user.click(screen.getAllByRole("button", { name: "Test now" })[0]!);
     expect(await screen.findByText(/Your session ended/)).toBeInTheDocument();
-    expect(screen.queryByText("quiz.proxy.example.com")).not.toBeInTheDocument();
+    expect(screen.queryByText("shop.proxy.example.com")).not.toBeInTheDocument();
   });
 
   it("keeps the add-an-app draft across an expired session", async () => {
@@ -114,13 +114,13 @@ describe("session expiry (E19)", () => {
     window.location.hash = "#add";
     await user.click(await screen.findByLabelText(/example\.com/, { selector: "input" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
-    await user.type(await screen.findByLabelText(/^Name/), "shop");
+    await user.type(await screen.findByLabelText(/^Name/), "studio");
     server.controls.expireSession();
     await user.click(screen.getByRole("button", { name: "Next" })); // step 3 => probe not run yet; next moves on
     await user.type(await screen.findByLabelText("Convex deployment"), "happy-animal-123");
     // a protected call now answers 401 (the probe) -> back to login
     expect(await screen.findByText(/Your session ended/)).toBeInTheDocument();
-    expect(JSON.parse(window.localStorage.getItem("relay.draft.add") ?? "{}")).toMatchObject({ name: "shop" });
+    expect(JSON.parse(window.localStorage.getItem("relay.draft.add") ?? "{}")).toMatchObject({ name: "studio" });
   });
 });
 

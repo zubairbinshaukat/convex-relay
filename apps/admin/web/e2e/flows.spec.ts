@@ -45,9 +45,9 @@ test("add an app end to end in under a minute, then it turns active", async ({ p
   const drawer = page.getByRole("dialog", { name: "Add an app" });
   await drawer.getByRole("radio", { name: /example\.com/ }).check();
   await drawer.getByRole("button", { name: "Next" }).click();
-  await drawer.getByRole("textbox", { name: "Name", exact: true }).fill("shop");
-  await expect(drawer.getByText("shop.proxy.example.com")).toBeVisible();
-  await expect(drawer.getByText("shop-site.proxy.example.com")).toBeVisible();
+  await drawer.getByRole("textbox", { name: "Name", exact: true }).fill("studio");
+  await expect(drawer.getByText("studio.proxy.example.com", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("studio-site.proxy.example.com", { exact: true })).toBeVisible();
   await drawer.getByRole("button", { name: "Next" }).click();
   await drawer.getByRole("textbox", { name: "Convex deployment" }).fill("https://happy-animal-123.convex.cloud");
   await expect(drawer.getByText("This Convex deployment is running")).toBeVisible();
@@ -58,10 +58,10 @@ test("add an app end to end in under a minute, then it turns active", async ({ p
   await expect(page.getByText(/Live everywhere within about 60 seconds/)).toBeVisible();
   await page.waitForTimeout(2500); // the mock's certificate takes ~2 s here
   await page.getByRole("button", { name: "Open the app" }).click();
-  const detail = page.getByRole("dialog", { name: "shop.proxy.example.com" });
+  const detail = page.getByRole("dialog", { name: "studio.proxy.example.com" });
   await detail.getByRole("button", { name: "Re-check now" }).click();
   await expect(detail.getByText("Active").first()).toBeVisible();
-  await expect(detail.getByText(/VITE_CONVEX_URL=https:\/\/shop\.proxy\.example\.com/)).toBeVisible();
+  await expect(detail.getByText(/VITE_CONVEX_URL=https:\/\/studio\.proxy\.example\.com/)).toBeVisible();
 });
 
 test("connect an external domain with the guide", async ({ page }) => {
@@ -76,7 +76,7 @@ test("connect an external domain with the guide", async ({ page }) => {
   const drawer = page.getByRole("dialog", { name: "Add an app" });
   await expect(drawer.getByRole("radio", { name: /myapp\.dev/ })).toBeChecked();
   await drawer.getByRole("button", { name: "Next" }).click();
-  await drawer.getByRole("textbox", { name: "Name", exact: true }).fill("quiz");
+  await drawer.getByRole("textbox", { name: "Name", exact: true }).fill("booking");
   await drawer.getByRole("button", { name: "Next" }).click();
   await drawer.getByLabel(/Also create the webhook/).uncheck();
   await drawer.getByRole("textbox", { name: "Convex deployment" }).fill("happy-animal-123");
@@ -85,19 +85,24 @@ test("connect an external domain with the guide", async ({ page }) => {
   await drawer.getByRole("button", { name: "Create" }).click();
   await page.getByRole("button", { name: "Open the app" }).click();
 
-  const detail = page.getByRole("dialog", { name: "quiz.proxy.myapp.dev" });
+  const detail = page.getByRole("dialog", { name: "booking.proxy.myapp.dev" });
   await detail.getByRole("button", { name: "Open the setup guide" }).click();
   const guide = page.getByRole("dialog", { name: "Connect your own domain" });
   await guide.getByRole("tab", { name: "Namecheap" }).click();
   await expect(guide.getByText(/Advanced DNS/).first()).toBeVisible();
   await guide.getByRole("button", { name: "Next" }).click();
-  await expect(guide.getByText("quiz.proxy", { exact: true })).toBeVisible();
+  await expect(guide.getByText(/Click Manage next to your domain/)).toBeVisible();
+  await guide.getByRole("button", { name: "Next" }).click();
+  await expect(guide.getByText("booking.proxy", { exact: true })).toBeVisible();
+  await guide.getByLabel("I added this one").first().check();
+  await expect(guide.getByRole("img", { name: "1 of 3 added" })).toBeVisible();
   await guide.getByRole("button", { name: "Next" }).click();
   await expect(guide.getByText("Not seen yet")).toHaveCount(3);
   for (let i = 0; i < 7; i += 1) await guide.getByRole("button", { name: "Check now" }).click();
   await expect(guide.getByText("Everything is active.")).toBeVisible();
   await guide.getByRole("button", { name: "Next" }).click();
-  await expect(guide.getByText(/VITE_CONVEX_URL=https:\/\/quiz\.proxy\.myapp\.dev/)).toBeVisible();
+  await expect(guide.getByText("Your address is live")).toBeVisible();
+  await expect(guide.getByText(/VITE_CONVEX_URL=https:\/\/booking\.proxy\.myapp\.dev/)).toBeVisible();
 });
 
 
