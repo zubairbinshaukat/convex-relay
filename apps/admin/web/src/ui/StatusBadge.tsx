@@ -32,6 +32,7 @@ export function StatusBadge({ status }: { status: RouteStatus }) {
     <InfoPopover
       label={`${v.label}: ${S.common.whatsThis}`}
       title={v.label}
+      triggerClassName="min-h-11"
       trigger={
         <Pill tone={v.tone} icon={<ToneIcon tone={v.tone} spin={v.spin} className="size-3.5" />}>
           {v.label}
@@ -50,6 +51,7 @@ export function EchBadge() {
     <InfoPopover
       label={`${S.routes.echOn.label}: ${S.common.whatsThis}`}
       title={S.routes.echOn.label}
+      triggerClassName="min-h-11"
       trigger={
         <Pill tone="warn">
           {S.routes.echOn.label}
@@ -61,3 +63,4 @@ export function EchBadge() {
     </InfoPopover>
   );
 }
+

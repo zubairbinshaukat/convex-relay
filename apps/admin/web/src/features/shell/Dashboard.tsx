@@ -1,5 +1,5 @@
 import { Globe, History, LayoutList, LogOut, Moon, Settings, Sun, SunMoon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Suspense, lazy, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { SECTIONS, useLocationState, type Section } from "../../lib/location";
 import { useTheme } from "../../lib/theme";
@@ -11,7 +11,7 @@ import { SectionBoundary } from "../../ui/Errors";
 import { ActivitySection } from "../activity/ActivitySection";
 import { useAuth } from "../auth/AuthContext";
 import { DomainsSection } from "../domains/DomainsSection";
-import { GuideModal } from "../guide/GuideModal";
+const GuideModal = lazy(() => import("../guide/GuideModal").then((m) => ({ default: m.GuideModal })));
 import { AddDeploymentDrawer } from "../routes/AddDeploymentDrawer";
 import { RouteDetailDrawer } from "../routes/RouteDetailDrawer";
 import { RoutesSection } from "../routes/RoutesSection";
@@ -111,9 +111,10 @@ export function Dashboard() {
 
       {overlay?.type === "add" ? <AddDeploymentDrawer nav={nav} presetDomainId={overlay.domainId} /> : null}
       {overlay?.type === "route" ? <RouteDetailDrawer id={overlay.id} nav={nav} /> : null}
-      {overlay?.type === "guide" ? <GuideModal routeId={overlay.routeId} nav={nav} onClose={() => nav.open({ type: "route", id: overlay.routeId })} /> : null}
+      {overlay?.type === "guide" ? <Suspense fallback={null}><GuideModal routeId={overlay.routeId} nav={nav} onClose={() => nav.open({ type: "route", id: overlay.routeId })} /></Suspense> : null}
 
       {import.meta.env.VITE_MOCK === "1" ? <MockTools onChange={() => void qc.invalidateQueries()} /> : null}
     </div>
   );
 }
+

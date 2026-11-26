@@ -82,7 +82,7 @@ export function DnsRecordsFull({ card, provider, shortNames, showStatus }: { car
                     <CopyButton text={r.value} label={S.guide.s2.copyValue} />
                   </div>
                   {provider.id === "route53" && r.type === "TXT" ? (
-                    <p className="mt-1 text-muted">Route 53: wrap it in double quotes, like <span className="font-mono break-all">&quot;{r.value}&quot;</span></p>
+                    <p className="mt-1 text-muted break-all">{S.guide.s2.route53Quote(r.value)}</p>
                   ) : null}
                 </dd>
               </div>
@@ -105,3 +105,4 @@ export function DnsRecordsFull({ card, provider, shortNames, showStatus }: { car
     </ul>
   );
 }
+

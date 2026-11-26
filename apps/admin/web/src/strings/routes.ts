@@ -52,6 +52,7 @@ export const routes = {
     token: { title: "Cloudflare access is working", okBody: "The dashboard can talk to your Cloudflare account.", badBody: (names: string) => `Missing permission: ${names}. Open Settings for how to add it.`, fix: "See what's missing" },
     domain: { title: "A domain is enabled", okBody: "At least one of your domains can be used for apps.", badBody: "Pick a domain from your Cloudflare account to put apps on.", fix: "Enable a domain", fixing: "Enabling…", fixedToast: (name: string) => `${name} is enabled` },
     ech: { title: "ECH is turned off", okBody: "Your enabled domains no longer use ECH.", badBody: (names: string) => `ECH is still on for ${names}. Some internet providers block it, which is the problem this tool solves.`, fix: "Turn off ECH", fixing: "Turning off…", fixedToast: (name: string) => `ECH is off for ${name}` },
+    needDomainFirst: "Enable a domain first; then we can check ECH for it.",
     allDone: "All set. Add your first app whenever you are ready.",
   },
   echBanner: {
@@ -217,3 +218,4 @@ export const routes = {
     echShortcut: "Turn off ECH",
   },
 } as const;
+

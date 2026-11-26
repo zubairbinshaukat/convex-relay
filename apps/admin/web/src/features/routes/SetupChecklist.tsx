@@ -58,7 +58,6 @@ export function SetupChecklist({ nav }: { nav: LocationApi }) {
         <>
           <Button
             size="sm"
-            variant="primary"
             loading={patch.isPending}
             onClick={() =>
               patch.mutate({ zone: firstCandidate, enabled: true }, { onSuccess: () => toast({ title: t.domain.fixedToast(firstCandidate.name) }) })
@@ -74,9 +73,9 @@ export function SetupChecklist({ nav }: { nav: LocationApi }) {
       key: "ech",
       done: usable.length > 0 && echOn.length === 0,
       title: t.ech.title,
-      body: echOn.length === 0 ? t.ech.okBody : t.ech.badBody(echOn.map((z) => z.name).join(", ")),
+      body: usable.length === 0 ? t.needDomainFirst : echOn.length === 0 ? t.ech.okBody : t.ech.badBody(echOn.map((z) => z.name).join(", ")),
       fix: echOn.slice(0, 3).map((z) => (
-        <Button key={z.id} size="sm" variant="primary" loading={echOff.isPending && echOff.variables?.id === z.id} onClick={() => echOff.mutate(z)}>
+        <Button key={z.id} size="sm" loading={echOff.isPending && echOff.variables?.id === z.id} onClick={() => echOff.mutate(z)}>
           {`${t.ech.fix}: ${z.name}`}
         </Button>
       )),
@@ -104,3 +103,5 @@ export function SetupChecklist({ nav }: { nav: LocationApi }) {
     </Card>
   );
 }
+
+

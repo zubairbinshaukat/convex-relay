@@ -60,6 +60,7 @@ export const guide = {
     copyValue: "Copy value",
     fieldsHint: (p: { type: string; host: string; value: string; ttl: string }) => `At this provider the boxes are called: ${p.type}, ${p.host}, ${p.value}, ${p.ttl}.`,
     ttlHint: "TTL (time to live): leave the default, or choose the lowest value to see changes sooner.",
+    route53Quote: (value: string) => `Route 53: wrap it in double quotes, like "${value}"`,
     keepRecords: "Keep these records in place. Removing them later stops the address from working or from renewing its certificate.",
     caaHint: "If your domain has CAA records, make sure they allow Google Trust Services, Let's Encrypt or SSL.com, or the certificate cannot be issued.",
     status: { pending: "Not seen yet", verified: "Found", error: "Problem" },
@@ -101,3 +102,4 @@ export const guide = {
     other: "Other",
   },
 } as const;
+

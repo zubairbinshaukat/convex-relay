@@ -1,7 +1,7 @@
 import { isValidHostname, resolveProxyBase } from "@convex-relay/shared";
 import { useMutation } from "@tanstack/react-query";
 import { BookOpen, Globe, Plus, ShieldCheck, ShieldOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { ApiError, isConflict, isUnavailable } from "../../api/client";
 import { api } from "../../api/endpoints";
 import { qk, useExternalDomains } from "../../api/queries";
@@ -14,7 +14,7 @@ import { ErrorMessage, FeatureUnavailable } from "../../ui/Errors";
 import { Jargon } from "../../ui/Popover";
 import { Callout, Card, EmptyState, Field, Input, Pill, Select, Skeleton, Switch } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
-import { GuideModal } from "../guide/GuideModal";
+const GuideModal = lazy(() => import("../guide/GuideModal").then((m) => ({ default: m.GuideModal })));
 import { useZoneActions, useZoneList, type Zone } from "./hooks";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -45,7 +45,7 @@ export function DomainsSection({ nav }: { nav: LocationApi }) {
       </section>
 
       <ExternalSection onGuide={setGuide} nav={nav} />
-      {guide !== null ? <GuideModal previewDomain={guide} onClose={() => setGuide(null)} nav={nav} /> : null}
+      {guide !== null ? <Suspense fallback={null}><GuideModal previewDomain={guide} onClose={() => setGuide(null)} nav={nav} /></Suspense> : null}
     </div>
   );
 }
@@ -65,7 +65,7 @@ function EchStatus({ zone }: { zone: Zone }) {
       </div>
       <p className="text-sm text-muted">{zone.ech === "on" ? e.explainOn : zone.ech === "off" ? e.explainOff : (zone.echError?.hint ?? e.explainUnknown)}</p>
       {zone.ech === "on" ? (
-        <Button variant="primary" size="sm" loading={echOff.isPending} aria-label={e.turnOffAria(zone.name)} onClick={() => echOff.mutate(zone)}>
+        <Button size="sm" loading={echOff.isPending} aria-label={e.turnOffAria(zone.name)} onClick={() => echOff.mutate(zone)}>
           {e.turnOff}
         </Button>
       ) : null}
@@ -268,6 +268,8 @@ function AddExternalDialog({ onClose, onAdded, nav }: { onClose: () => void; onA
     </Dialog>
   );
 }
+
+
 
 
 

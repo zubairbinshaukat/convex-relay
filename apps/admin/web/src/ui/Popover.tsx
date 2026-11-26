@@ -75,7 +75,7 @@ export function Jargon({ term, children }: { term: Glossary; children?: ReactNod
       <InfoPopover
         label={`${S.common.whatsThis} ${entry.term}`}
         title={entry.title}
-        triggerClassName="translate-y-0.5 text-primary hover:text-primary-hover"
+        triggerClassName="-m-3.5 min-h-11 min-w-11 justify-center p-3.5 text-primary hover:text-primary-hover"
         trigger={<CircleHelp aria-hidden className="size-4" />}
       >
         {entry.body}
@@ -83,4 +83,5 @@ export function Jargon({ term, children }: { term: Glossary; children?: ReactNod
     </span>
   );
 }
+
 

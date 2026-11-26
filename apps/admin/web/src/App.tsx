@@ -1,12 +1,14 @@
 import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { LoginScreen } from "./features/auth/LoginScreen";
-import { SetupWizard } from "./features/auth/SetupWizard";
 import { Dashboard } from "./features/shell/Dashboard";
 import { S } from "./strings";
 import { Spinner } from "./ui/primitives";
 import { ToastProvider } from "./ui/Toast";
+
+// First-time setup (and its QR-code library) is only ever needed once, so it loads on demand.
+const SetupWizard = lazy(() => import("./features/auth/SetupWizard").then((m) => ({ default: m.SetupWizard })));
 
 function Gate() {
   const { state } = useAuth();
@@ -23,7 +25,13 @@ function Gate() {
       </div>
     );
   }
-  if (state.phase === "setup") return <SetupWizard />;
+  if (state.phase === "setup") {
+    return (
+      <Suspense fallback={<div className="flex min-h-dvh items-center justify-center"><Spinner label={S.auth.loading} /></div>}>
+        <SetupWizard />
+      </Suspense>
+    );
+  }
   if (state.phase === "login") return <LoginScreen />;
   return <Dashboard />;
 }
@@ -60,3 +68,4 @@ export function App({ client }: { client: QueryClient }) {
     </QueryClientProvider>
   );
 }
+
