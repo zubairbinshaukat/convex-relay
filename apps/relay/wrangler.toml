@@ -1,0 +1,16 @@
+name = "relay"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+
+# Serve only on attached Custom Domains, not on relay.<subdomain>.workers.dev.
+workers_dev = false
+preview_urls = false
+
+[vars]
+# "true" passes unknown hosts to origin instead of 404 (Mode B `*/*` routes only).
+PASSTHROUGH_UNKNOWN = "false"
+
+[[kv_namespaces]]
+binding = "RELAY_ROUTES"
+# Local dev and tests use a simulated KV and ignore this value.
+id = "REPLACE_ME"

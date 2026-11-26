@@ -1,0 +1,14 @@
+{
+  "name": "@convex-relay/relay",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@convex-relay/relay-core": "workspace:*"
+  }
+}
