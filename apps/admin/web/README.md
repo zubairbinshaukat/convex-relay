@@ -18,6 +18,7 @@ pnpm build:web         # type-check + production build into apps/admin/web/dist
 `src/mock/server.ts` implements every endpoint with realistic data and the failure cases from the PRD (E1-E25), behind the same `fetch` interface as the real API. Nothing in it is bundled into a production build.
 
 - Sign in: user `demo`, password `demo-password-123`, code `123456` (or recovery code `ABCD-EFGH-JKLM-NPQR`).
+- Demo apps: a storefront (`shop`, with an alias on a second domain whose ECH is on), a team chat (`chat`, still waiting for its certificate), notes, a habit tracker in an error state and a paused booking page. Names that are free for new apps: `studio`, anything else not listed.
 - URL knobs: `?scenario=demo|setup|fresh`, `?cert=<seconds>` (how long a new route waits for its certificate), `?latency=<ms>`, `?reset=1`.
 - Magic inputs: app name `taken` (address in use), `dnsrecord` (existing DNS record), `ratelimit` (429); a deployment ending in `-000` fails the live check (needs "save anyway"). Five wrong logins lock sign-in for 20 seconds.
 - **Demo tools** (bottom right) simulates: someone else editing a route (409 conflict), session expiry (401), ECH switched back on, DNS records appearing.
@@ -39,12 +40,17 @@ src/
   features/   auth, routes (list, add drawer, detail, aliases), domains, activity, settings, guide, shell
   guide/      providers.ts: researched DNS provider help (steps, gotchas, docs, lastVerified)
   lib/        hostnames, clipboard, storage (try/catch wrapped), theme, location (hash routes), time
-  ui/         buttons, dialog/drawer (focus trap, no injected styles), popovers, tabs, toasts, status badges
+  ui/         buttons, dialog/drawer (focus trap, no injected styles), popovers, tabs, toasts, status badges,
+              visuals.tsx: request-path drawing, stepper, progress ring, status dot, monogram, celebration, page/section headers
 test/         Vitest component and flow tests (run against the mock)
 e2e/          Playwright: critical flows, WCAG check (axe), screenshots
 ```
 
 ## Design notes
+
+- **Visual language.** Warm paper and deep teal, with an amber "signal" accent reserved for the relay drawings. The recurring picture is the request path: visitors, your address (the relay), Convex. It appears on the Apps hero, on every app card (as a flowing line to its deployment), in the add flow (live connection check and review), in app details (with a health ring) and in the ECH explainer on Domains (blocked versus open). Tokens live in `src/styles.css`; dark mode is a designed palette, not an inversion.
+- **Motion.** CSS only: flowing wires, pulsing dots for things in progress, a radar while DNS records are looked for, drawn check marks and a short confetti burst when an address goes live. Under `prefers-reduced-motion` every animation jumps to its end state and the looping decorations are hidden. Nothing conveys meaning through motion or colour alone; every state also has text.
+- **Guide.** One idea per screen: provider tiles, the provider's click path as a timeline, records drawn as the provider's "add record" form (its own box names from `providers.ts`, numbered callouts, copy buttons, a local "I added this" tick that is not saved anywhere), checking with stage progress, then a celebration. The drawing is labelled as a simplified drawing, not a screenshot, and the verification level and date of each provider stay visible.
 
 - **One page.** Sections (`#routes`, `#domains`, `#activity`, `#settings`) are anchors. Drawers and modals are also hash routes: `#add`, `#add/<domainId>`, `#route/<id>`, `#guide/<routeId>`. A top nav on desktop, a bottom tab bar on phones.
 - **401 = back to login.** Any protected call answering 401 clears the query cache and shows the login screen, never stale data. Add-an-app drafts (no secrets) are kept in `localStorage` and restored after signing in again.
