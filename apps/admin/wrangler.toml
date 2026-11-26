@@ -34,3 +34,12 @@ binding = "RELAY_ROUTES"
 # REPLACE_ME: paste the id printed by `wrangler kv namespace create RELAY_ROUTES`
 # (the same namespace id as in apps/relay/wrangler.toml).
 id = "REPLACE_ME"
+
+# The dashboard (apps/admin/web) is built to web/dist and served as Workers Static Assets from the same
+# Worker. Only /api/* runs the Worker code first; everything else is a static file, and unknown paths
+# (/setup, deep links) fall back to index.html so the single-page app can handle them.
+# Security headers for these static responses come from web/public/_headers (copied into web/dist).
+[assets]
+directory = "./web/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]

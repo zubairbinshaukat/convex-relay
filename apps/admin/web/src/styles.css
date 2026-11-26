@@ -1,0 +1,234 @@
+@import "tailwindcss";
+
+/*
+  Design tokens (PRD 8.3). Light: warm off-white + deep teal. Dark is designed, not inverted:
+  a deep teal-black canvas, slightly lifted surfaces and a lighter teal for the primary action.
+  Every text/background pair below was checked for WCAG AA (>= 4.5:1 body text, >= 3:1 for large text/UI).
+*/
+:root {
+  color-scheme: light;
+  --canvas: #f6f1e7;
+  --surface: #fffdf8;
+  --surface-2: #efe8da;
+  --line: #ddd3bf;
+  --line-strong: #bdb29b;
+  --ink: #1d2829;
+  --muted: #566362;
+  --primary: #005c62;
+  --primary-hover: #004a4f;
+  --on-primary: #ffffff;
+  --primary-soft: #d9ebea;
+  --focus: #0b7a82;
+  --ok: #1b6a37;
+  --ok-bg: #dcefe1;
+  --warn: #7c4a00;
+  --warn-bg: #fbe9c6;
+  --bad: #9c2323;
+  --bad-bg: #f7dcdc;
+  --info: #1d4c85;
+  --info-bg: #dce8f6;
+  --neutral: #4b5857;
+  --neutral-bg: #e7e1d3;
+  --shadow: 0 1px 2px rgb(40 30 10 / 0.06), 0 6px 20px rgb(40 30 10 / 0.06);
+  --overlay: rgb(20 25 25 / 0.5);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0e1718;
+  --surface: #152122;
+  --surface-2: #1c2c2d;
+  --line: #2a3d3f;
+  --line-strong: #46605f;
+  --ink: #e9efed;
+  --muted: #a3b4b1;
+  --primary: #5cc6cd;
+  --primary-hover: #7fd5db;
+  --on-primary: #04292c;
+  --primary-soft: #17393b;
+  --focus: #7fd5db;
+  --ok: #7fd49b;
+  --ok-bg: #16301f;
+  --warn: #f0c26b;
+  --warn-bg: #3a2c0f;
+  --bad: #ff9c9c;
+  --bad-bg: #3d1a1a;
+  --info: #9cc3f2;
+  --info-bg: #172a40;
+  --neutral: #b6c4c1;
+  --neutral-bg: #223334;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
+  --overlay: rgb(0 0 0 / 0.65);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --canvas: #0e1718;
+    --surface: #152122;
+    --surface-2: #1c2c2d;
+    --line: #2a3d3f;
+    --line-strong: #46605f;
+    --ink: #e9efed;
+    --muted: #a3b4b1;
+    --primary: #5cc6cd;
+    --primary-hover: #7fd5db;
+    --on-primary: #04292c;
+    --primary-soft: #17393b;
+    --focus: #7fd5db;
+    --ok: #7fd49b;
+    --ok-bg: #16301f;
+    --warn: #f0c26b;
+    --warn-bg: #3a2c0f;
+    --bad: #ff9c9c;
+    --bad-bg: #3d1a1a;
+    --info: #9cc3f2;
+    --info-bg: #172a40;
+    --neutral: #b6c4c1;
+    --neutral-bg: #223334;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.35);
+    --overlay: rgb(0 0 0 / 0.65);
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-primary-soft: var(--primary-soft);
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+  --color-neutral: var(--neutral);
+  --color-neutral-bg: var(--neutral-bg);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Fraunces Variable", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --shadow-card: var(--shadow);
+  --radius-card: 1.125rem;
+}
+
+html {
+  background: var(--canvas);
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-top: 5rem;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+button,
+[role="tab"],
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Smooth but quiet motion; fully disabled when the user asks for less. */
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes slide-in-right {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes slide-in-up {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes pop {
+  from { transform: scale(0.96); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+.anim-fade { animation: fade-in 160ms ease-out both; }
+.anim-drawer { animation: slide-in-right 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.anim-sheet { animation: slide-in-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.anim-pop { animation: pop 140ms ease-out both; }
+.anim-spin { animation: spin 0.9s linear infinite; }
+.skeleton {
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%);
+  background-size: 400% 100%;
+  animation: shimmer 1.6s ease infinite;
+  border-radius: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Utility: visually hidden but available to screen readers. Tailwind's sr-only does the same; kept for non-class use. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-rect: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Lock page scroll behind a modal without injecting a <style> element (CSP: style-src self). */
+body.modal-open { overflow: hidden; }
+
+@media print {
+  nav, .no-print { display: none !important; }
+}

@@ -20,6 +20,8 @@ export default defineConfig(async () => {
         },
       }),
     ],
-    test: { setupFiles: ["./test/apply-migrations.ts"] },
+    // The dashboard (web/) has its own vitest project and a different environment; keep it out of the Workers pool.
+    test: { setupFiles: ["./test/apply-migrations.ts"], include: ["test/**/*.test.ts"] },
   };
 });
+

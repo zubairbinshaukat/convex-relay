@@ -13,6 +13,11 @@
     "dev:relay": "pnpm --filter @convex-relay/relay dev",
     "deploy:relay": "pnpm --filter @convex-relay/relay run deploy",
     "dev:admin": "pnpm --filter @convex-relay/admin run dev",
+    "dev:web": "pnpm --filter @convex-relay/admin-web run dev",
+    "dev:web:mock": "pnpm --filter @convex-relay/admin-web run dev:mock",
+    "build:web": "pnpm --filter @convex-relay/admin-web run build",
+    "test:web": "pnpm --filter @convex-relay/admin-web run test",
+    "test:e2e": "pnpm --filter @convex-relay/admin-web run test:e2e",
     "deploy:admin": "pnpm --filter @convex-relay/admin run deploy",
     "db:migrate": "pnpm --filter @convex-relay/admin run db:migrate",
     "admin:reset": "node scripts/admin-reset.mjs"
@@ -25,3 +30,4 @@
     "wrangler": "4.124.0"
   }
 }
+

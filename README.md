@@ -1,0 +1,416 @@
+<div align="center">
+
+<img src="apps/admin/web/public/favicon.svg" alt="Convex Relay logo" width="88" height="88" />
+
+# Convex Relay
+
+**Keep your Convex app reachable on networks that block it, with a relay you own and run on Cloudflare's free tier.**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://img.shields.io/badge/CI-not%20configured%20yet-lightgrey.svg)](#contributing)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](https://www.typescriptlang.org/)
+[![Cloudflare Workers](https://img.shields.io/badge/runs%20on-Cloudflare%20Workers-f38020.svg)](https://developers.cloudflare.com/workers/)
+
+[What and why](#what-and-why) · [Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Configuration](#configuration-reference) · [Security](#security-model) · [Troubleshooting](#troubleshooting) · [FAQ](#faq) · [Roadmap](#roadmap)
+
+</div>
+
+---
+
+## What and why
+
+Some internet providers block TLS connections that use **Encrypted Client Hello (ECH)**, a privacy feature that hides which website a browser is visiting. Convex deployments (`*.convex.cloud`, `*.convex.site`) sit behind Cloudflare with ECH switched on, so on those networks Chrome, Edge, Brave and Firefox cannot reach your Convex backend, while Safari and VPN users can. Convex cannot turn ECH off on its side.
+
+**Convex Relay fixes this from your side.** Your app connects to an address on a domain you control (for example `quiz.proxy.example.com`), where ECH is turned off. A small Cloudflare Worker forwards the traffic, including WebSockets, to the real Convex deployment. Server-to-server traffic is not affected by the block, so the hop from the relay to Convex always works.
+
+You manage everything from a dashboard: add an app in under a minute, see its health, copy the one line your app needs, and remove it again. No code, no hand-edited DNS for domains on Cloudflare.
+
+```mermaid
+flowchart LR
+  subgraph before["Before: blocked on some networks"]
+    B1["Browser"] -- "TLS with ECH<br/>(blocked by the ISP)" --x C1["Convex<br/>*.convex.cloud"]
+  end
+  subgraph after["After: through your relay"]
+    B2["Browser"] -- "TLS, ECH off<br/>quiz.proxy.example.com" --> R["Relay Worker<br/>(your Cloudflare account)"]
+    R -- "HTTP + WebSocket<br/>server to server" --> C2["Convex<br/>*.convex.cloud"]
+  end
+```
+
+Your frontend can be hosted anywhere (Vercel, Netlify, your own server). Only the Convex URL in its environment changes.
+
+### How it is built
+
+Two Workers, on purpose: the internet-facing one holds no secrets, and the admin can break or be redeployed without taking your apps down.
+
+```mermaid
+flowchart TB
+  U["App users"] --> RW["relay Worker<br/>hot path, no secrets"]
+  RW --> KV[("KV: RELAY_ROUTES<br/>hostname → target")]
+  RW --> CX["Convex deployment"]
+  O["You (owner)"] --> AW["admin Worker<br/>dashboard + /api<br/>holds the Cloudflare API token"]
+  AW --> D1[("D1: relay_db<br/>domains, routes, audit, sessions")]
+  AW --> KV
+  AW --> CF["Cloudflare API<br/>custom domains, ECH setting"]
+```
+
+## Features
+
+- **Relay for HTTP and WebSockets.** Forwards without buffering bodies, keeps Convex's CORS headers, adds an `x-relay: 1` header, and answers `/_relay/health` for checks.
+- **Locked to Convex.** Only `https://<name>.convex.cloud` and `https://<name>.convex.site` are accepted as targets, so it cannot be used as an open proxy.
+- **Single-page dashboard** for non-technical owners: plain-language help on every status, a first-run checklist with one-click fixes (enable a domain, turn off ECH), and a four-step **Add an app** drawer with live address preview and a live check that the Convex deployment is running.
+- **Aliases.** Give one deployment several addresses, choose a primary, and see when each was last used before you remove it.
+- **ECH control.** Shows each domain's ECH state and turns it off in one click; warns on every address while it is on.
+- **Built-in login.** Password plus authenticator code (TOTP), recovery codes, sessions you can end everywhere. No third-party auth service.
+- **Activity log** written as readable sentences ("demo turned off ECH for example.com"), with filters.
+- **Guide for domains managed elsewhere** (stepper with tabs for Cloudflare, Spaceship, Namecheap, GoDaddy, Porkbun, Hostinger, Squarespace/Google Domains, Route 53 and a provider-neutral path). The guide UI ships now; the server side that creates the records is **planned** (see [Roadmap](#roadmap)).
+- **Light and dark themes**, mobile-first layout (usable at 360 px), keyboard-friendly, WCAG AA checked.
+- **Try it without a Cloudflare account.** The dashboard runs against a built-in demo API with realistic data and failure cases.
+
+## Screenshots
+
+Generated from the demo mode of the dashboard by `pnpm --filter @convex-relay/admin-web screenshots`. They show made-up data.
+
+| Your apps | App details |
+|---|---|
+| ![Your apps](docs/screenshots/routes.png) | ![App details](docs/screenshots/route-detail.png) |
+
+| Add an app | Domains and ECH |
+|---|---|
+| ![Add an app](docs/screenshots/add-app-name.png) | ![Domains](docs/screenshots/domains.png) |
+
+<details>
+<summary>More: guide, activity, settings, dark mode, phone</summary>
+
+| Connect your own domain (guide) | Records to add |
+|---|---|
+| ![Guide: pick provider](docs/screenshots/guide-providers.png) | ![Guide: records](docs/screenshots/guide-records.png) |
+
+| Activity | Settings |
+|---|---|
+| ![Activity](docs/screenshots/activity.png) | ![Settings](docs/screenshots/settings.png) |
+
+| Dark mode | Phone (360 px) | Sign in |
+|---|---|---|
+| ![Dark mode](docs/screenshots/routes-dark.png) | <img src="docs/screenshots/routes-mobile.png" alt="Phone" width="240" /> | <img src="docs/screenshots/login.png" alt="Sign in" width="240" /> |
+
+</details>
+
+## Contents
+
+1. [Quick start](#quick-start)
+2. [Configuration reference](#configuration-reference)
+3. [How it works](#how-it-works)
+4. [Using it with your app](#using-it-with-your-app)
+5. [Security model](#security-model)
+6. [Free-tier limits](#free-tier-limits)
+7. [Local development](#local-development)
+8. [Troubleshooting](#troubleshooting)
+9. [FAQ](#faq)
+10. [Roadmap](#roadmap) · [Contributing](#contributing) · [License](#license)
+
+## Quick start
+
+You need: a free Cloudflare account with at least one domain added to it, Node.js **22 or newer**, [pnpm](https://pnpm.io/), Git, and a Convex project. Plan on about 20 minutes the first time.
+
+> **Where things run.** Commands below are run from the repository root unless a `cd` says otherwise. Replace `example.com` with your own domain everywhere.
+
+### 1. Clone and install
+
+```bash
+git clone https://github.com/<you>/convex-relay.git
+cd convex-relay
+pnpm install
+npx wrangler login
+```
+
+### 2. Create storage
+
+```bash
+npx wrangler d1 create relay_db
+npx wrangler kv namespace create RELAY_ROUTES
+```
+
+Copy the printed ids into:
+
+- `apps/admin/wrangler.toml`: `database_id` (D1) and the KV `id`
+- `apps/relay/wrangler.toml`: the same KV `id` (both Workers must share one namespace)
+
+Then create the tables **in the real database** (the root script `pnpm db:migrate` only touches the local simulator):
+
+```bash
+cd apps/admin
+npx wrangler d1 migrations apply relay_db --remote
+cd ../..
+```
+
+### 3. Create a Cloudflare API token
+
+Cloudflare dashboard → My Profile → API Tokens → Create Token → Custom token. Add these permissions:
+
+| Scope | Permission | Used for |
+|---|---|---|
+| Account | Workers Scripts: Edit | attaching hostnames to the relay |
+| Account | Account Settings: Read | account checks |
+| Zone | Zone: Read | listing your domains |
+| Zone | Zone Settings: Edit | turning off ECH |
+| Zone | DNS: Edit | creating the DNS record for each hostname |
+| Zone | Workers Routes: Edit | hostname routing |
+| Zone | SSL and Certificates: Edit | domains managed elsewhere (planned; optional now) |
+
+Zone resources: include the domains you will use. The dashboard's **Settings → Environment check** shows which of these are missing, by their exact names.
+
+### 4. Set secrets and variables
+
+```bash
+cd apps/admin
+npx wrangler secret put CF_API_TOKEN     # the token from step 3
+npx wrangler secret put SETUP_TOKEN      # random, 32+ characters; used once for /setup
+npx wrangler secret put SESSION_SECRET   # random, 32+ characters
+cd ../..
+```
+
+Generate the two random values with, for example, `openssl rand -base64 48`. In `apps/admin/wrangler.toml` set `CF_ACCOUNT_ID` (Workers & Pages → right sidebar), `ADMIN_HOST` (the hostname you will serve the dashboard on, no `https://`, e.g. `relay-admin.example.com`) and, if you renamed the relay Worker, `RELAY_WORKER_NAME`.
+
+### 5. Deploy
+
+```bash
+pnpm deploy:relay
+pnpm deploy:admin      # builds the dashboard first, then deploys the admin Worker with it
+```
+
+### 6. Attach the admin hostname
+
+Cloudflare dashboard → Workers & Pages → **admin** → Settings → Domains & Routes → Add → Custom domain → the value you used for `ADMIN_HOST`.
+
+### 7. Create the admin account
+
+Open `https://<ADMIN_HOST>/setup` right away. The wizard asks for your `SETUP_TOKEN`, a username and a password (12 characters or more), shows a QR code for your authenticator app, asks for one code, and gives you 10 recovery codes. Save them somewhere safe. `/setup` then switches itself off.
+
+Lost access later? Use a recovery code, or run `pnpm admin:reset` (see [Troubleshooting](#troubleshooting)).
+
+### 8. Turn off ECH and add your first app
+
+In the dashboard, the **first-run checklist** on the Apps page walks you through it: enable a domain, turn off ECH, then **Add an app** (domain → name → paste your Convex deployment name or URL → create). Wait until the status is **Active**. ECH changes can take about 5 minutes to reach every network; you can check yourself:
+
+```bash
+curl "https://dns.google/resolve?name=quiz.proxy.example.com&type=HTTPS"
+```
+
+The answer must not contain `ech=`.
+
+### 9. Point your app at the relay
+
+```bash
+# Vite
+VITE_CONVEX_URL=https://quiz.proxy.example.com
+# Next.js
+NEXT_PUBLIC_CONVEX_URL=https://quiz.proxy.example.com
+# Anything that uses your .convex.site address (webhooks, sign-in callbacks)
+CONVEX_SITE_URL=https://quiz-site.proxy.example.com
+```
+
+The dashboard's app details page has these lines ready to copy, per hostname.
+
+### 10. Verify
+
+Open your app in Chrome on an affected network without a VPN. In DevTools → Network → WS you should see a connection to your relay hostname with status **101**.
+
+## Configuration reference
+
+**`apps/admin/wrangler.toml`**
+
+| Name | Kind | Purpose |
+|---|---|---|
+| `CF_ACCOUNT_ID` | var | your Cloudflare account id |
+| `RELAY_WORKER_NAME` | var | Worker that hostnames are attached to (default `relay`) |
+| `ADMIN_HOST` | var | hostname of the dashboard; the `Origin` of every state-changing request must equal `https://<ADMIN_HOST>` |
+| `CF_API_TOKEN` | secret | Cloudflare API token (permissions above) |
+| `SETUP_TOKEN` | secret | random, 32+ characters; proves ownership during first-time setup |
+| `SESSION_SECRET` | secret | random, 32+ characters; derives the key that encrypts TOTP secrets. Changing it makes stored TOTP secrets unreadable (recovery codes still work) |
+| `DB` | D1 binding | database `relay_db`; migrations live in `/migrations` |
+| `RELAY_ROUTES` | KV binding | same namespace as the relay |
+| `[assets]` | static assets | the built dashboard in `web/dist`, served for every path except `/api/*` |
+
+**`apps/relay/wrangler.toml`**
+
+| Name | Kind | Purpose |
+|---|---|---|
+| `RELAY_ROUTES` | KV binding | key = hostname, value = `{"target":"https://x.convex.cloud","v":1}` |
+| `PASSTHROUGH_UNKNOWN` | var | `"true"` passes unknown hosts to the origin instead of returning 404 (only for domains managed elsewhere, planned) |
+
+Secrets live only in Cloudflare (`wrangler secret put`) or in the git-ignored `apps/admin/.dev.vars` for local work. Nothing secret belongs in the repository.
+
+<details>
+<summary>Scripts</summary>
+
+| Command | What it does |
+|---|---|
+| `pnpm dev:web:mock` | dashboard with the built-in demo API (no account needed) |
+| `pnpm dev:web` | dashboard proxied to the real admin API on `http://localhost:8787` |
+| `pnpm dev:admin` | `wrangler dev` for the admin Worker (build the dashboard first: `pnpm build:web`) |
+| `pnpm dev:relay` | `wrangler dev` for the relay |
+| `pnpm build:web` | type-check and build the dashboard into `apps/admin/web/dist` |
+| `pnpm deploy:relay` / `pnpm deploy:admin` | deploy (the admin script builds the dashboard first) |
+| `pnpm db:migrate` | apply migrations to the **local** simulated D1 only |
+| `pnpm admin:reset` | clear the admin account and sessions (local by default; `--remote` for the real database, asks you to confirm) |
+| `pnpm test` | all unit and component tests (Cloudflare and Convex are always mocked) |
+| `pnpm test:e2e` | Playwright flows against the demo API |
+| `pnpm typecheck` | type-check every package |
+
+</details>
+
+## How it works
+
+1. A browser connects to `https://quiz.proxy.example.com` (HTTP or `wss://`).
+2. Cloudflare routes it to the **relay** Worker, because the admin attached that hostname to it as a Workers Custom Domain (Cloudflare creates the DNS record and the certificate).
+3. The relay looks the hostname up in an in-memory cache (about 30 seconds), then in KV, and forwards the request to the matching Convex target, keeping method, path, query, headers and body. WebSocket upgrades pass straight through.
+4. Unknown or paused hostnames get a `404 {"error":"unknown_host"}`.
+
+For every app you add, two addresses are created together: `<name>.<base>` → `https://<deployment>.convex.cloud` (client and WebSocket) and `<name>-site.<base>` → `https://<deployment>.convex.site` (HTTP actions, webhooks, sign-in). The `.site` one is optional.
+
+The admin Worker validates your session on every `/api` call, writes to D1 (source of truth), and keeps KV in sync for the relay. A change is live everywhere within about 60 seconds.
+
+## Using it with your app
+
+| Setup | Variable | Value |
+|---|---|---|
+| Vite | `VITE_CONVEX_URL` | `https://<name>.<base>` |
+| Next.js | `NEXT_PUBLIC_CONVEX_URL` | `https://<name>.<base>` |
+| Any other client | your Convex client URL setting | `https://<name>.<base>` |
+| `.site` address | wherever you use it (`CONVEX_SITE_URL`, webhook URLs, auth provider callbacks) | `https://<name>-site.<base>` |
+
+- **Webhooks and sign-in callbacks:** update every third party that calls your `.convex.site` address (payment webhooks, OAuth providers) to the `-site` address, or leave them as they are if they are server-to-server and not affected by the block.
+- **Moving an app to another domain:** add a second address to the same app (app details → Addresses → Add another address), switch your app over, watch "last used" on the old one, then remove it.
+- **Frontend hosting does not matter.** Set the variable in Vercel, Netlify or anywhere else and redeploy.
+
+## Security model
+
+- **Login.** Built-in username, password (PBKDF2-SHA256, 210,000 iterations, per-user salt) and a 6-digit authenticator code (RFC 6238). TOTP secrets are encrypted at rest (AES-256-GCM). Ten single-use recovery codes are stored only as hashes. Nothing is sent to a third party.
+- **Sessions.** A random 256-bit id in an `HttpOnly; Secure; SameSite=Strict` cookie, valid for 7 days, stored hashed in D1. "Log out all devices" ends all of them.
+- **Brute force.** Failed logins are rate-limited per username and per IP, with the same generic message for a wrong username, password or code.
+- **CSRF.** State-changing API calls must be JSON and carry an `Origin` equal to your admin host.
+- **Browser hardening.** The dashboard is served with a strict Content-Security-Policy (own origin only, no inline scripts, no third-party requests), `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`. It sends no analytics or telemetry and loads no external scripts or fonts.
+- **Least privilege.** The Cloudflare API token exists only as a secret in the admin Worker and is never sent to the browser. The relay has no secrets and no write access.
+- **Not an open proxy.** The relay forwards only to `https://<name>.convex.cloud` and `https://<name>.convex.site`. The same allow-list is checked when a route is saved and again on every request.
+- **What the relay can and cannot see.** Traffic is encrypted between the browser and Cloudflare's edge, then the relay Worker handles it in the clear for as long as it takes to forward it, exactly as Convex's own Cloudflare front door does. The relay code does not log or store request bodies or authorization headers. It can only reach Convex hostnames. As with any proxy, you are trusting your own Cloudflare account and this code; read it, it is short (`packages/relay-core`).
+
+Found a problem? See [SECURITY.md](SECURITY.md).
+
+## Free-tier limits
+
+Planned for Cloudflare's free plan. These figures were taken from the project plan and **must be re-checked against Cloudflare's current pricing pages before you rely on them**:
+
+| Resource | Free allowance (verify) | Notes |
+|---|---|---|
+| Workers requests | 100,000 per day | every request to the relay counts, and so does every dashboard request; check Cloudflare's current rules for how WebSocket connections are counted |
+| KV reads | 100,000 per day | the relay caches lookups for about a minute, so reads are far fewer than requests |
+| D1 storage | 5 GB | the admin stores a few small tables |
+| Custom hostnames for domains managed elsewhere | first 100 free | planned feature |
+
+Small and medium apps fit comfortably. A busy app can exceed 100,000 requests a day; in that case move to the paid Workers plan.
+
+## Local development
+
+```bash
+pnpm install
+pnpm dev:web:mock            # http://localhost:5173, demo data, no backend
+```
+
+Demo sign-in: user `demo`, password `demo-password-123`, code `123456`. A **Demo tools** button lets you trigger a session expiry, a conflicting edit, ECH switching back on, and so on. Add `?scenario=setup` to the URL to see first-time setup (setup token `demo-setup-token-0123456789abcdef`) or `?scenario=fresh` for an empty account with a missing permission.
+
+To run against the real admin API locally:
+
+```bash
+cp apps/admin/.dev.vars.example apps/admin/.dev.vars
+pnpm db:migrate
+pnpm build:web
+pnpm dev:admin               # API (and the built dashboard) on http://localhost:8787
+pnpm dev:web                 # dashboard with hot reload on http://localhost:5173, /api proxied to 8787
+```
+
+More detail in [apps/admin/web/README.md](apps/admin/web/README.md).
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+|---|---|
+| Browser shows `ERR_SSL_VERSION_OR_CIPHER_MISMATCH` | The certificate is not issued yet. Wait a few minutes and check SSL/TLS → Edge Certificates. The hostname must be attached as a **Custom Domain** on the relay, not as a plain route. |
+| Still blocked on the affected network | Check `ech=` is gone for that exact hostname (`curl "https://dns.google/resolve?name=<host>&type=HTTPS"`), allow about 5 minutes, and clear Chrome's DNS cache at `chrome://net-internals/#dns`. |
+| `404 unknown_host` | The address is paused, deleted, or not live yet. Wait 60 seconds after creating or editing it. |
+| Dashboard says a permission is missing | Settings → Environment check lists the exact name. Add it to the API token; no redeploy needed. |
+| The dashboard loads but shows "Not found" for `/api` calls | The admin Worker and the dashboard come from different versions. Redeploy with `pnpm deploy:admin`. |
+| Cannot sign in, lost the authenticator | Use a recovery code at login. |
+| Lost the authenticator **and** the recovery codes | `pnpm admin:reset --remote`, then set a new `SETUP_TOKEN` (`npx wrangler secret put SETUP_TOKEN` in `apps/admin`) and repeat first-time setup. Audit history is kept. |
+| `/setup` says setup is already complete | An admin exists. Sign in, or reset as above. |
+| `wrangler dev` complains about a missing assets directory | Build the dashboard first: `pnpm build:web`. |
+| Domain managed elsewhere is stuck on "Waiting for DNS records" | Compare each record with the guide's "Check with public DNS" link. Typical causes: the record was added at the wrong company, the name was typed twice, or the TXT value has stray spaces. |
+
+More in [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## FAQ
+
+<details>
+<summary><strong>Does this log my traffic?</strong></summary>
+
+No. The relay code has no logging of requests, bodies or headers, and it stores only the hostname-to-target table. Cloudflare itself keeps whatever standard logs your account settings enable, and the admin keeps an audit log of changes you make in the dashboard (not of app traffic).
+</details>
+
+<details>
+<summary><strong>Does it work with Vercel or Netlify frontends?</strong></summary>
+
+Yes. The relay does not care where your frontend is hosted. You only set your Convex URL variable to the relay address and redeploy the frontend.
+</details>
+
+<details>
+<summary><strong>Why not run the relay on Vercel?</strong></summary>
+
+Convex clients depend on long-lived WebSocket connections, which Vercel Functions do not provide, so a Vercel relay would break realtime sync. Check Vercel's current documentation if this matters to you. A Node/Docker relay for VPS hosts is on the roadmap.
+</details>
+
+<details>
+<summary><strong>Does it add latency?</strong></summary>
+
+One extra hop inside Cloudflare's network. The target is under 20 ms added at p95 from the same region; measure it for your own traffic before relying on that figure.
+</details>
+
+<details>
+<summary><strong>Is it legal and within terms of service?</strong></summary>
+
+It is a plain forwarder to your own Convex deployments, running in your own Cloudflare account. That is ordinary use of both services, but terms and local rules differ, so check the current terms of Cloudflare and Convex and your local regulations. This project is not legal advice.
+</details>
+
+<details>
+<summary><strong>Can I point it at any website?</strong></summary>
+
+No, by design. Only Convex addresses are accepted, so it cannot be turned into a general-purpose proxy.
+</details>
+
+<details>
+<summary><strong>Do I need Cloudflare for my domain?</strong></summary>
+
+For the one-click flow, yes: the domain's DNS must be in your Cloudflare account. Domains managed elsewhere (Spaceship, Namecheap, GoDaddy and others) are **planned** for v1.1; the dashboard already contains the step-by-step guide for them.
+</details>
+
+## Roadmap
+
+| Milestone | Scope | Status |
+|---|---|---|
+| M1 Relay core | relay Worker, HTTP and WebSocket forwarding, target allow-list | done |
+| M2 Admin API and D1 | built-in login, sessions, zones, ECH, health, probe, audit, routes and deployments | in progress (routes and deployments endpoints are being finished) |
+| M3 Dashboard | single-page dashboard, add-an-app flow, route details, aliases, domains, activity, settings, guide UI | done on this branch, runs against a demo API until the remaining endpoints land |
+| M4 Polish (v1.0) | export and import, final README, mobile polish | planned |
+| M5 External domains (v1.1) | domains managed at other providers via Cloudflare for SaaS | planned (guide UI already built) |
+| M6 Health checks (v1.1) | scheduled checks and email alerts | planned |
+| M7 v2 | roles and multi-user, Node/Docker relay adapter | planned |
+| Later | passkey sign-in as an optional second option | planned, milestone not fixed |
+
+Parts of the dashboard that need an endpoint the admin does not have yet (aliases, external domains, export and import) show a clear "not available in this version yet" message instead of failing.
+
+## Contributing
+
+Issues and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Convex Relay contributors
+

@@ -1,0 +1,70 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+
+// WCAG 2.x A/AA automated checks (colour contrast, names, roles, landmarks) in both themes on the main screens.
+const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+
+async function login(page: Page) {
+  await page.getByRole("textbox", { name: "Username" }).fill("demo");
+  await page.getByLabel("Password").fill("demo-password-123");
+  await page.getByLabel(/6-digit code/).fill("123456");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+async function audit(page: Page, label: string) {
+  await page.waitForTimeout(400);
+  const results = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  const summary = results.violations.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(" | ")}`);
+  expect(summary, `${label} should have no WCAG A/AA violations`).toEqual([]);
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`no automated WCAG AA violations (${scheme})`, async ({ browser }) => {
+    const ctx = await browser.newContext({ colorScheme: scheme, reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage();
+    await page.goto("/?scenario=demo&latency=0&cert=600");
+    await audit(page, "login");
+    await login(page);
+    await audit(page, "routes");
+    await page.getByRole("link", { name: "Open details for quiz.proxy.example.com" }).click();
+    await audit(page, "route detail");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Add an app" }).click();
+    await audit(page, "add drawer");
+    await page.keyboard.press("Escape");
+    for (const section of ["domains", "activity", "settings"]) {
+      await page.evaluate((h) => (location.hash = h), `#${section}`);
+      await audit(page, section);
+    }
+    await page.evaluate(() => (location.hash = "#domains"));
+    await page.getByRole("button", { name: "See how the guide works" }).click();
+    await audit(page, "guide step 1");
+    await page.getByRole("tab", { name: "Spaceship" }).click();
+    await audit(page, "guide provider tab");
+    await page.getByRole("button", { name: "Next" }).click();
+    await audit(page, "guide records");
+    await ctx.close();
+  });
+}
+
+test("mobile 360: bottom tabs, no horizontal scroll, 44px targets", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true, reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto("/?scenario=demo&latency=0&cert=600");
+  await login(page);
+  await expect(page.getByRole("navigation", { name: "Main sections" }).last()).toBeVisible();
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("button, a[href], [role=tab], [role=radio], [role=switch], select, input:not([type=hidden])")]
+      .filter((el) => el.offsetParent !== null && !el.closest("[inert]") && !el.classList.contains("sr-only"))
+      .map((el) => ({ el, r: el.getBoundingClientRect() }))
+      .filter(({ r }) => r.width > 0 && (r.height < 43.5 || r.width < 43.5))
+      .map(({ el, r }) => `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 30)}" ${Math.round(r.width)}x${Math.round(r.height)}`),
+  );
+  // Inline text links inside sentences are exempt (WCAG 2.5.8 inline exception); everything else must be >= 44 px.
+  console.log("small targets:", small);
+  expect(small.filter((s) => !s.startsWith("a "))).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await ctx.close();
+});
+
