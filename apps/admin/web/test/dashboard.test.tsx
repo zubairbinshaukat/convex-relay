@@ -4,6 +4,37 @@ import { describeAudit } from "../src/lib/audit";
 import { PROVIDERS } from "../src/guide/providers";
 import { loginAsDemo, mountApp } from "./helpers";
 
+describe("apps list", () => {
+  it("shows one card per app, most urgent first, with a plain summary, traffic and a live count", async () => {
+    const { user } = mountApp("demo");
+    await loginAsDemo(user);
+    const cards = await screen.findAllByRole("heading", { level: 3 });
+    const names = cards.map((h) => h.textContent);
+    expect(names).toEqual(["Habit tracker", "Team chat", "Notes", "Storefront", "Booking page"]);
+    const shop = screen.getByRole("heading", { name: "Storefront" }).closest("li") as HTMLElement;
+    expect(within(shop).getByText(/2 addresses · Traffic seen/)).toBeInTheDocument();
+    expect(within(shop).getAllByText("All good").length).toBeGreaterThan(0);
+    expect(within(shop).getByRole("img", { name: /passing requests to the Convex deployment calm-otter-456/ })).toBeInTheDocument();
+    expect(within(shop).getAllByRole("link", { name: /Open details for/ })).toHaveLength(4);
+    const habits = screen.getByRole("heading", { name: "Habit tracker" }).closest("li") as HTMLElement;
+    expect(within(habits).getAllByText("Needs attention").length).toBeGreaterThan(0);
+
+    expect(screen.getByText("Need attention").closest("div")).toHaveTextContent("1");
+  });
+
+  it("filters by status and offers to clear the filters", async () => {
+    const { user } = mountApp("demo");
+    await loginAsDemo(user);
+    await screen.findByRole("heading", { name: "Storefront" });
+    await user.selectOptions(screen.getByLabelText("Status"), "disabled");
+    expect(screen.getByText("Showing 1 of 5 apps")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Storefront" })).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Search by address or app name"), "nothing-matches");
+    await user.click(await screen.findByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByRole("heading", { name: "Storefront" })).toBeInTheDocument();
+  });
+});
+
 describe("domains (F4)", () => {
   it("shows ECH state with a plain explanation and turns it off in one click (E10)", async () => {
     const { user, server } = mountApp("demo");

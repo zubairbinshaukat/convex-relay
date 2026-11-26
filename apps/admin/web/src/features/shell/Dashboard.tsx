@@ -89,7 +89,7 @@ export function Dashboard() {
       </a>
       <header className="sticky top-0 z-30 border-b border-line/80 bg-canvas/85 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 sm:px-6 2xl:max-w-7xl">
-          <a href="#routes" aria-label={S.common.appName} className="rounded-xl"><Wordmark /></a>
+          <a href="#routes" aria-label={S.common.appName} className="inline-flex min-h-11 items-center rounded-xl"><Wordmark textClassName="md:max-lg:hidden" /></a>
           <nav aria-label={S.layout.nav.label} className="ml-4 hidden md:block"><NavLinks section={nav.section} variant="top" /></nav>
           <div className="ml-auto flex items-center gap-1">
             <span className="mr-1 hidden items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-1 text-sm text-muted lg:inline-flex">

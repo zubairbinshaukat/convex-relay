@@ -10,11 +10,11 @@ export function Logo({ className = "size-9" }: { className?: string }) {
   );
 }
 
-export function Wordmark({ onHero = false }: { onHero?: boolean }) {
+export function Wordmark({ onHero = false, textClassName }: { onHero?: boolean; textClassName?: string }) {
   return (
     <span className="inline-flex items-center gap-2.5">
       {onHero ? <LogoOnHero /> : <Logo />}
-      <span className="font-serif text-xl font-semibold tracking-tight">Convex Relay</span>
+      <span className={`font-serif text-xl font-semibold tracking-tight whitespace-nowrap ${textClassName ?? ""}`}>Convex Relay</span>
     </span>
   );
 }

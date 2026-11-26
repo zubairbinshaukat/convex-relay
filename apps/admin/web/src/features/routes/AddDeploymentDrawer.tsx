@@ -18,7 +18,7 @@ import { Dialog } from "../../ui/Dialog";
 import { ErrorMessage } from "../../ui/Errors";
 import { Jargon } from "../../ui/Popover";
 import { Callout, Field, Input, Pill } from "../../ui/primitives";
-import { Celebration, RequestPath, Stepper } from "../../ui/visuals";
+import { Celebration, RequestPath, Stepper, softBreaks } from "../../ui/visuals";
 import { useDomainChoices } from "./useDomainChoices";
 import { HealthChecklist } from "./HealthChecklist";
 
@@ -41,21 +41,21 @@ function AddressBar({ host, name, muted }: { host: string | null; name: string; 
   return (
     <div aria-hidden className="mock-window">
       <div className="mock-bar">
-        <i />
-        <i />
-        <i />
-        <div className="ml-2 flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-surface px-2.5 font-mono text-sm">
+        <i className="max-sm:hidden" />
+        <i className="max-sm:hidden" />
+        <i className="max-sm:hidden" />
+        <div className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg sm:ml-2 bg-surface px-2.5 font-mono text-sm">
           <Lock className={cn("size-3.5 shrink-0", host ? "text-ok" : "text-muted")} />
           {host ? (
-            <span className="min-w-0 break-all">
-              <span className="text-muted">https://</span>
+            <span className="min-w-0 break-words">
+              <span className="text-muted">https://<wbr /></span>
               {rest !== null ? (
                 <>
                   <span className="rounded bg-accent-soft px-0.5 font-bold text-accent">{name}</span>
-                  <span>{rest}</span>
+                  <span>{softBreaks(rest)}</span>
                 </>
               ) : (
-                <span>{host}</span>
+                <span>{softBreaks(host)}</span>
               )}
             </span>
           ) : (
@@ -364,7 +364,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
               {reviewItems.map(([k, v]) => (
                 <div key={k} className="flex flex-col gap-0.5 px-4 py-3 sm:flex-row sm:gap-4">
                   <dt className="text-sm text-muted sm:w-40 sm:shrink-0">{k}</dt>
-                  <dd className="font-mono text-sm break-all">{v}</dd>
+                  <dd className="font-mono text-sm break-words">{softBreaks(v)}</dd>
                 </div>
               ))}
             </dl>

@@ -28,7 +28,7 @@ export function Monogram({ name, seed, className }: { name: string; seed?: strin
 }
 
 /** Lets long hostnames wrap after their dots instead of in the middle of a word. */
-function softBreaks(text: string): ReactNode {
+export function softBreaks(text: string): ReactNode {
   const parts = text.split(".");
   return parts.map((p, i) => (
     <span key={i}>
