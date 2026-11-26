@@ -92,10 +92,10 @@ export const routes = {
       invalid_base: "This domain's address base is not valid. Fix it under Domains.",
     },
     targetTitle: "Which Convex backend?",
-    targetHelp: "Paste the deployment name (like gallant-civet-568) or any address ending in .convex.cloud or .convex.site.",
+    targetHelp: "Paste the deployment name (like calm-otter-456) or any address ending in .convex.cloud or .convex.site.",
     targetLabel: "Convex deployment",
-    targetPlaceholder: "gallant-civet-568",
-    targetInvalid: "That does not look like a Convex address. Use a name like gallant-civet-568, or https://<name>.convex.cloud / .convex.site.",
+    targetPlaceholder: "calm-otter-456",
+    targetInvalid: "That does not look like a Convex address. Use a name like calm-otter-456, or https://<name>.convex.cloud / .convex.site.",
     probing: "Checking that it is running…",
     probeOk: "This Convex deployment is running",
     probeOkBody: (name: string) => `Found ${name} on both its addresses.`,
@@ -218,4 +218,5 @@ export const routes = {
     echShortcut: "Turn off ECH",
   },
 } as const;
+
 

@@ -105,14 +105,14 @@ function seed(scenario: Scenario, nowMs: number): MockState {
 
   if (scenario === "fresh") {
     state.zones = [
-      zoneRow(hex(1), "rulebox.org", { ech: "on" }),
+      zoneRow(hex(1), "example.com", { ech: "on" }),
       zoneRow(hex(2), "example-quiz.dev", { ech: "on" }),
     ];
     return state;
   }
 
   state.zones = [
-    zoneRow(hex(1), "rulebox.org", { domainId: "dom-rulebox", enabled: true, updatedAt: iso(nowMs - 40 * hour) }),
+    zoneRow(hex(1), "example.com", { domainId: "dom-main", enabled: true, updatedAt: iso(nowMs - 40 * hour) }),
     zoneRow(hex(2), "example-quiz.dev", { domainId: "dom-quiz", enabled: true, ech: "on", proxyBase: "relay.example-quiz.dev", updatedAt: iso(nowMs - 30 * hour) }),
     zoneRow(hex(3), "newzone.io", { ech: "on" }),
     zoneRow(hex(4), "oldsite.example", { domainId: "dom-old", enabled: true, missing: true, status: null, updatedAt: iso(nowMs - 90 * hour) }),
@@ -139,27 +139,27 @@ function seed(scenario: Scenario, nowMs: number): MockState {
     ...over,
   });
   state.routes = [
-    route(1, { hostname: "quiz.proxy.rulebox.org", kind: "cloud", targetUrl: "https://gallant-civet-568.convex.cloud", domainName: "rulebox.org", domainId: "dom-rulebox", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", isPrimary: true }),
-    route(2, { hostname: "quiz-site.proxy.rulebox.org", kind: "site", targetUrl: "https://gallant-civet-568.convex.site", domainName: "rulebox.org", domainId: "dom-rulebox", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", isPrimary: true }),
+    route(1, { hostname: "quiz.proxy.example.com", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", isPrimary: true }),
+    route(2, { hostname: "quiz-site.proxy.example.com", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", isPrimary: true }),
     // An alias of the same deployment on a domain whose ECH is on (E10, E24).
-    route(3, { hostname: "quiz.relay.example-quiz.dev", kind: "cloud", targetUrl: "https://gallant-civet-568.convex.cloud", domainName: "example-quiz.dev", domainId: "dom-quiz", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", lastSeenAt: iso(nowMs - 26 * hour) }),
-    route(4, { hostname: "quiz-site.relay.example-quiz.dev", kind: "site", targetUrl: "https://gallant-civet-568.convex.site", domainName: "example-quiz.dev", domainId: "dom-quiz", deploymentGroup: "grp-quiz", projectLabel: "Quiz app" }),
+    route(3, { hostname: "quiz.relay.example-quiz.dev", kind: "cloud", targetUrl: "https://calm-otter-456.convex.cloud", domainName: "example-quiz.dev", domainId: "dom-quiz", deploymentGroup: "grp-quiz", projectLabel: "Quiz app", lastSeenAt: iso(nowMs - 26 * hour) }),
+    route(4, { hostname: "quiz-site.relay.example-quiz.dev", kind: "site", targetUrl: "https://calm-otter-456.convex.site", domainName: "example-quiz.dev", domainId: "dom-quiz", deploymentGroup: "grp-quiz", projectLabel: "Quiz app" }),
     // Still getting its certificate: becomes active a few seconds after the demo starts.
-    route(5, { hostname: "notes.proxy.rulebox.org", kind: "cloud", targetUrl: "https://happy-animal-123.convex.cloud", domainName: "rulebox.org", domainId: "dom-rulebox", deploymentGroup: "grp-notes", projectLabel: "Team notes", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
-    route(6, { hostname: "notes-site.proxy.rulebox.org", kind: "site", targetUrl: "https://happy-animal-123.convex.site", domainName: "rulebox.org", domainId: "dom-rulebox", deploymentGroup: "grp-notes", projectLabel: "Team notes", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
+    route(5, { hostname: "notes.proxy.example.com", kind: "cloud", targetUrl: "https://happy-animal-123.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-notes", projectLabel: "Team notes", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
+    route(6, { hostname: "notes-site.proxy.example.com", kind: "site", targetUrl: "https://happy-animal-123.convex.site", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-notes", projectLabel: "Team notes", isPrimary: true, provisionedAtMs: nowMs - 5_000, createdAt: iso(nowMs - 5_000), lastSeenAt: null, lastCheckedAt: null, checkedMs: null }),
     // A broken one (E7 left an error behind).
-    route(7, { hostname: "old-demo.proxy.rulebox.org", kind: "cloud", targetUrl: "https://quiet-otter-007.convex.cloud", domainName: "rulebox.org", domainId: "dom-rulebox", deploymentGroup: "grp-old", projectLabel: null, isPrimary: true, pinned: "error", status: "error", statusDetail: "The Cloudflare hostname could not be attached. Delete this route and add it again.", lastSeenAt: null }),
-    route(8, { hostname: "paused.proxy.rulebox.org", kind: "cloud", targetUrl: "https://brave-fox-042.convex.cloud", domainName: "rulebox.org", domainId: "dom-rulebox", deploymentGroup: "grp-paused", projectLabel: "Paused app", isPrimary: true, enabled: false, pinned: "disabled", status: "disabled", lastSeenAt: null }),
+    route(7, { hostname: "old-demo.proxy.example.com", kind: "cloud", targetUrl: "https://quiet-otter-007.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-old", projectLabel: null, isPrimary: true, pinned: "error", status: "error", statusDetail: "The Cloudflare hostname could not be attached. Delete this route and add it again.", lastSeenAt: null }),
+    route(8, { hostname: "paused.proxy.example.com", kind: "cloud", targetUrl: "https://brave-fox-042.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-paused", projectLabel: "Paused app", isPrimary: true, enabled: false, pinned: "disabled", status: "disabled", lastSeenAt: null }),
   ];
 
   // Enough history to exercise "Load more" (page size 20).
   const actions: [string, string | null, "ok" | "error", string | null][] = [
     ["auth.login", "demo", "ok", "totp"],
-    ["route.create", "quiz.proxy.rulebox.org", "ok", null],
-    ["zone.ech_off", "rulebox.org", "ok", null],
-    ["zone.update", "rulebox.org", "ok", "enabled"],
-    ["route.update", "quiz.proxy.rulebox.org", "ok", "target"],
-    ["route.create", "old-demo.proxy.rulebox.org", "error", "cloudflare_error"],
+    ["route.create", "quiz.proxy.example.com", "ok", null],
+    ["zone.ech_off", "example.com", "ok", null],
+    ["zone.update", "example.com", "ok", "enabled"],
+    ["route.update", "quiz.proxy.example.com", "ok", "target"],
+    ["route.create", "old-demo.proxy.example.com", "error", "cloudflare_error"],
     ["auth.login", null, "error", "bad_code"],
   ];
   for (let i = 0; i < 46; i += 1) {
@@ -672,7 +672,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
 
   on("GET", "/api/external-domains", true, () => ({
     domains: state.external.map((d) => ({ ...d, routeCount: state.routes.filter((r) => r.domainId === d.id && r.kind === "cloud").length })),
-    hostZoneSetup: state.zones.filter((z) => z.enabled && !z.missing).map((z) => ({ hostZoneId: z.id, fallbackOriginActive: z.name === "rulebox.org", routePresent: z.name === "rulebox.org" })),
+    hostZoneSetup: state.zones.filter((z) => z.enabled && !z.missing).map((z) => ({ hostZoneId: z.id, fallbackOriginActive: z.name === "example.com", routePresent: z.name === "example.com" })),
   }));
   on("POST", "/api/external-domains", true, ({ body }) => {
     const name = String(body.name ?? "").trim().toLowerCase();
@@ -801,7 +801,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
         save();
         return r.id;
       },
-      turnEchOn(zoneName = "rulebox.org") {
+      turnEchOn(zoneName = "example.com") {
         const z = state.zones.find((x) => x.name === zoneName);
         if (z) z.ech = "on";
         save();
@@ -820,4 +820,6 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     },
   };
 }
+
+
 

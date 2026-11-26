@@ -23,9 +23,9 @@ describe("domains (F4)", () => {
     window.location.hash = "#domains";
     const input = (await screen.findAllByLabelText("Address base"))[0]!;
     await user.clear(input);
-    expect(screen.getByText(/would be reached at quiz\.rulebox\.org/)).toBeInTheDocument();
+    expect(screen.getByText(/would be reached at quiz\.example\.com/)).toBeInTheDocument();
     await user.type(input, "relay.other.com");
-    expect(await screen.findByText("The address base must be rulebox.org or end with .rulebox.org.")).toBeInTheDocument();
+    expect(await screen.findByText("The address base must be example.com or end with .example.com.")).toBeInTheDocument();
   });
 
   it("marks a zone removed from Cloudflare instead of hiding it (E16)", async () => {
@@ -57,9 +57,9 @@ describe("first-run checklist", () => {
     await loginAsDemo(user);
     expect(await screen.findByText("Let's get you ready")).toBeInTheDocument();
     expect(screen.getByText(/Missing permission: Zone > Zone Settings > Edit/)).toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: /Enable a domain: rulebox\.org/ }));
+    await user.click(await screen.findByRole("button", { name: /Enable a domain: example\.com/ }));
     expect(await screen.findByText("At least one of your domains can be used for apps.")).toBeInTheDocument();
-    expect(server.state.zones.find((z) => z.name === "rulebox.org")!.enabled).toBe(true);
+    expect(server.state.zones.find((z) => z.name === "example.com")!.enabled).toBe(true);
   });
 
   it("shows the empty state with a single call to action when there are no apps", async () => {
@@ -71,11 +71,11 @@ describe("first-run checklist", () => {
 
   it("shows the ECH banner on the home page when a used zone has ECH on (E10)", async () => {
     const { user, server } = mountApp("demo");
-    server.controls.turnEchOn("rulebox.org");
+    server.controls.turnEchOn("example.com");
     await loginAsDemo(user);
     expect(await screen.findByText("ECH is switched on for some domains")).toBeInTheDocument();
     const banner = screen.getByText("ECH is switched on for some domains").closest("[role=alert]") as HTMLElement;
-    expect(banner).toHaveTextContent(/rulebox\.org/);
+    expect(banner).toHaveTextContent(/example\.com/);
   });
 });
 
@@ -93,7 +93,7 @@ describe("settings (F6)", () => {
     const { user, server } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#settings";
-    const file = new File([JSON.stringify({ version: 1, routes: [{ hostname: "new.proxy.rulebox.org", target: "https://happy-animal-123.convex.cloud" }, { hostname: "bad name", target: "https://x.convex.cloud" }] })], "x.json", { type: "application/json" });
+    const file = new File([JSON.stringify({ version: 1, routes: [{ hostname: "new.proxy.example.com", target: "https://happy-animal-123.convex.cloud" }, { hostname: "bad name", target: "https://x.convex.cloud" }] })], "x.json", { type: "application/json" });
     await user.upload(await screen.findByLabelText("Import a file"), file);
     expect(await screen.findByText("1 to create · 0 to update · 1 skipped")).toBeInTheDocument();
     expect(screen.getByText("These will be skipped")).toBeInTheDocument();
@@ -117,7 +117,7 @@ describe("activity (F5)", () => {
     const { user } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#activity";
-    expect((await screen.findAllByText(/turned off ECH for rulebox\.org/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/turned off ECH for example\.com/)).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("listitem").length).toBeLessThanOrEqual(60);
     const before = screen.getAllByText(/Technical details/).length;
     for (let i = 0; i < 5 && screen.queryByRole("button", { name: "Load more" }); i += 1) {
@@ -132,10 +132,10 @@ describe("activity (F5)", () => {
   });
 
   it("builds sentences from action, subject and result", () => {
-    expect(describeAudit({ actor: "zubair", action: "zone.ech_off", subject: "rulebox.org", result: "ok" })).toBe("zubair turned off ECH for rulebox.org");
-    expect(describeAudit({ actor: "zubair", action: "zone.ech_off", subject: "rulebox.org", result: "error" })).toBe("zubair tried to turn off ECH for rulebox.org, but it failed");
+    expect(describeAudit({ actor: "demo", action: "zone.ech_off", subject: "example.com", result: "ok" })).toBe("demo turned off ECH for example.com");
+    expect(describeAudit({ actor: "demo", action: "zone.ech_off", subject: "example.com", result: "error" })).toBe("demo tried to turn off ECH for example.com, but it failed");
     expect(describeAudit({ actor: "anonymous", action: "auth.login", subject: null, result: "error" })).toBe("A sign-in attempt failed");
-    expect(describeAudit({ actor: "zubair", action: "weird.thing", subject: "x", result: "ok" })).toBe("zubair: weird.thing · x");
+    expect(describeAudit({ actor: "demo", action: "weird.thing", subject: "x", result: "ok" })).toBe("demo: weird.thing · x");
   });
 });
 
@@ -223,4 +223,5 @@ describe("external-domain guide", () => {
     }
   });
 });
+
 

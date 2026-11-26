@@ -27,7 +27,7 @@ for (const scheme of ["light", "dark"] as const) {
     await audit(page, "login");
     await login(page);
     await audit(page, "routes");
-    await page.getByRole("link", { name: "Open details for quiz.proxy.rulebox.org" }).click();
+    await page.getByRole("link", { name: "Open details for quiz.proxy.example.com" }).click();
     await audit(page, "route detail");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Add an app" }).click();
@@ -67,3 +67,4 @@ test("mobile 360: bottom tabs, no horizontal scroll, 44px targets", async ({ bro
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await ctx.close();
 });
+

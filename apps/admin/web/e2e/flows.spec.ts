@@ -43,11 +43,11 @@ test("add an app end to end in under a minute, then it turns active", async ({ p
   await page.getByRole("button", { name: "Add an app" }).click();
 
   const drawer = page.getByRole("dialog", { name: "Add an app" });
-  await drawer.getByRole("radio", { name: /rulebox\.org/ }).check();
+  await drawer.getByRole("radio", { name: /example\.com/ }).check();
   await drawer.getByRole("button", { name: "Next" }).click();
   await drawer.getByRole("textbox", { name: "Name", exact: true }).fill("shop");
-  await expect(drawer.getByText("shop.proxy.rulebox.org")).toBeVisible();
-  await expect(drawer.getByText("shop-site.proxy.rulebox.org")).toBeVisible();
+  await expect(drawer.getByText("shop.proxy.example.com")).toBeVisible();
+  await expect(drawer.getByText("shop-site.proxy.example.com")).toBeVisible();
   await drawer.getByRole("button", { name: "Next" }).click();
   await drawer.getByRole("textbox", { name: "Convex deployment" }).fill("https://happy-animal-123.convex.cloud");
   await expect(drawer.getByText("This Convex deployment is running")).toBeVisible();
@@ -58,10 +58,10 @@ test("add an app end to end in under a minute, then it turns active", async ({ p
   await expect(page.getByText(/Live everywhere within about 60 seconds/)).toBeVisible();
   await page.waitForTimeout(2500); // the mock's certificate takes ~2 s here
   await page.getByRole("button", { name: "Open the app" }).click();
-  const detail = page.getByRole("dialog", { name: "shop.proxy.rulebox.org" });
+  const detail = page.getByRole("dialog", { name: "shop.proxy.example.com" });
   await detail.getByRole("button", { name: "Re-check now" }).click();
   await expect(detail.getByText("Active").first()).toBeVisible();
-  await expect(detail.getByText(/VITE_CONVEX_URL=https:\/\/shop\.proxy\.rulebox\.org/)).toBeVisible();
+  await expect(detail.getByText(/VITE_CONVEX_URL=https:\/\/shop\.proxy\.example\.com/)).toBeVisible();
 });
 
 test("connect an external domain with the guide", async ({ page }) => {
@@ -99,6 +99,7 @@ test("connect an external domain with the guide", async ({ page }) => {
   await guide.getByRole("button", { name: "Next" }).click();
   await expect(guide.getByText(/VITE_CONVEX_URL=https:\/\/quiz\.proxy\.myapp\.dev/)).toBeVisible();
 });
+
 
 
 

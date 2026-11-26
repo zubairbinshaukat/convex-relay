@@ -30,7 +30,7 @@ export function MockTools({ onChange }: { onChange: () => void }) {
         <div className="flex flex-col gap-2">
           <Button onClick={run(() => window.__mock?.touchRoute())}>{m.conflict}</Button>
           <Button onClick={run(() => window.__mock?.expireSession())}>{m.expire}</Button>
-          <Button onClick={run(() => window.__mock?.turnEchOn("rulebox.org"))}>{m.ech}</Button>
+          <Button onClick={run(() => window.__mock?.turnEchOn("example.com"))}>{m.ech}</Button>
           <Button onClick={run(() => window.__mock?.verifyAllRecords())}>{m.dns}</Button>
           <Button variant="danger" onClick={() => { window.__mock?.reset(); window.location.hash = "#routes"; window.location.reload(); }}>{m.reset}</Button>
         </div>
@@ -38,3 +38,4 @@ export function MockTools({ onChange }: { onChange: () => void }) {
     </>
   );
 }
+

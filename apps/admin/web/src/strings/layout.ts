@@ -23,10 +23,11 @@ export const layout = {
     intro: "You are using a built-in demo with made-up data. Use these to see how the dashboard reacts when things go wrong.",
     conflict: "Simulate: someone else edits a route",
     expire: "Simulate: my session expires",
-    ech: "Simulate: ECH turned back on for rulebox.org",
+    ech: "Simulate: ECH turned back on for example.com",
     dns: "Pretend I added the DNS records",
     reset: "Reset the demo",
   },
   sessionExpired: "Your session ended. Sign in again to continue; anything you were typing is kept.",
   offline: "You appear to be offline. Changes will not save until you reconnect.",
 } as const;
+

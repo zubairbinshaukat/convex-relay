@@ -69,7 +69,7 @@ export function worstStatus(statuses: RouteStatus[]): RouteStatus {
   return order.find((s) => statuses.includes(s)) ?? "active";
 }
 
-/** Deployment name inside a target URL, e.g. `gallant-civet-568` from `https://gallant-civet-568.convex.cloud`. */
+/** Deployment name inside a target URL, e.g. `calm-otter-456` from `https://calm-otter-456.convex.cloud`. */
 export function deploymentName(targetUrl: string): string {
   try {
     return new URL(targetUrl).hostname.split(".")[0] ?? targetUrl;
@@ -85,3 +85,4 @@ export function relativeHost(fullName: string, domain: string): string {
   if (name === apex) return "@";
   return name.endsWith(`.${apex}`) ? name.slice(0, -(apex.length + 1)) : name;
 }
+

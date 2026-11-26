@@ -5,7 +5,7 @@ import { loginAsDemo, mountApp } from "./helpers";
 async function openAdd(user: ReturnType<typeof mountApp>["user"]) {
   await loginAsDemo(user);
   window.location.hash = "#add";
-  await user.click(await screen.findByRole("radio", { name: /rulebox\.org/ }));
+  await user.click(await screen.findByRole("radio", { name: /example\.com/ }));
 }
 
 describe("add an app (F2)", () => {
@@ -22,7 +22,7 @@ describe("add an app (F2)", () => {
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
 
     await user.clear(name);
-    await user.type(name, "quiz"); // quiz.proxy.rulebox.org already exists in the demo data
+    await user.type(name, "quiz"); // quiz.proxy.example.com already exists in the demo data
     expect((await screen.findAllByText("That address is already in use.")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Open the existing one" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
@@ -30,8 +30,8 @@ describe("add an app (F2)", () => {
     await user.clear(name);
     await user.type(name, "shop");
     // live preview of both hostnames
-    expect(screen.getByText("shop.proxy.rulebox.org")).toBeInTheDocument();
-    expect(screen.getByText("shop-site.proxy.rulebox.org")).toBeInTheDocument();
+    expect(screen.getByText("shop.proxy.example.com")).toBeInTheDocument();
+    expect(screen.getByText("shop-site.proxy.example.com")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
   });
 
@@ -69,7 +69,7 @@ describe("add an app (F2)", () => {
     await user.click(await screen.findByRole("button", { name: "Create" }));
 
     // The server accepted it because saveAnyway was sent.
-    await waitFor(() => expect(server.state.routes.some((r) => r.hostname === "ghost.proxy.rulebox.org")).toBe(true));
+    await waitFor(() => expect(server.state.routes.some((r) => r.hostname === "ghost.proxy.example.com")).toBe(true));
     expect(await screen.findByText("Creating your app", { selector: "h2" })).toBeInTheDocument();
   });
 
@@ -86,13 +86,13 @@ describe("add an app (F2)", () => {
 
     const review = await screen.findByRole("region", { name: "Check and create" }).catch(() => null);
     void review;
-    expect(await screen.findByText("shop-site.proxy.rulebox.org")).toBeInTheDocument();
+    expect(await screen.findByText("shop-site.proxy.example.com")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create" }));
 
     const list = await screen.findByRole("list", { name: "Health" });
     expect(within(list).getByText("Address registered")).toBeInTheDocument();
     expect(screen.getByText(/Live everywhere within about 60 seconds/)).toBeInTheDocument();
-    expect(screen.getByText(/VITE_CONVEX_URL=https:\/\/shop\.proxy\.rulebox\.org/)).toBeInTheDocument();
+    expect(screen.getByText(/VITE_CONVEX_URL=https:\/\/shop\.proxy\.example\.com/)).toBeInTheDocument();
     expect(server.state.routes.filter((r) => r.deploymentGroup === server.state.routes.at(-1)!.deploymentGroup)).toHaveLength(2);
     expect(window.localStorage.getItem("relay.draft.add")).toBeNull();
   });
@@ -113,3 +113,4 @@ describe("add an app (F2)", () => {
     expect(await screen.findByLabelText(/^Name/)).toBeInTheDocument();
   });
 });
+

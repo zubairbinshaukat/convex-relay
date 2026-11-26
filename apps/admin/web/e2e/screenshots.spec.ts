@@ -23,13 +23,13 @@ test("desktop (1280): routes, detail, add, domains, activity, settings, guide", 
   await login(page);
   await page.waitForTimeout(500);
   await shot(page, "routes");
-  await page.getByRole("link", { name: "Open details for quiz.proxy.rulebox.org" }).click();
+  await page.getByRole("link", { name: "Open details for quiz.proxy.example.com" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.waitForTimeout(500);
   await shot(page, "route-detail");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add an app" }).click();
-  await page.getByRole("radio", { name: /rulebox\.org/ }).check();
+  await page.getByRole("radio", { name: /example\.com/ }).check();
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("textbox", { name: "Name", exact: true }).fill("shop");
   await page.waitForTimeout(300);
@@ -70,7 +70,7 @@ test("dark mode and mobile (360)", async ({ browser }) => {
   await login(page);
   await page.waitForTimeout(500);
   await shot(page, "routes-mobile");
-  await page.getByRole("link", { name: "Open details for quiz.proxy.rulebox.org" }).click();
+  await page.getByRole("link", { name: "Open details for quiz.proxy.example.com" }).click();
   await page.waitForTimeout(500);
   await shot(page, "route-detail-mobile");
   await page.keyboard.press("Escape");
@@ -94,4 +94,5 @@ test("tablet (768)", async ({ browser }) => {
   expect(overflow).toBeLessThanOrEqual(0);
   await ctx.close();
 });
+
 

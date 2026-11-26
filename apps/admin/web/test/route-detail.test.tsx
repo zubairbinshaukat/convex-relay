@@ -14,7 +14,7 @@ describe("route detail (F3)", () => {
     const dialog = await openRoute(user, "rt-1");
     expect(await within(dialog).findByText("Address registered")).toBeInTheDocument();
     expect(within(dialog).getByText("ECH turned off")).toBeInTheDocument();
-    expect(within(dialog).getByText(/VITE_CONVEX_URL=https:\/\/quiz\.proxy\.rulebox\.org/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/VITE_CONVEX_URL=https:\/\/quiz\.proxy\.example\.com/)).toBeInTheDocument();
     // picker switches the env lines to another alias
     await user.selectOptions(within(dialog).getByLabelText("Show lines for"), "quiz.relay.example-quiz.dev");
     expect(within(dialog).getByText(/VITE_CONVEX_URL=https:\/\/quiz\.relay\.example-quiz\.dev/)).toBeInTheDocument();
@@ -60,7 +60,7 @@ describe("route detail (F3)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
     const confirm = (await screen.findAllByRole("dialog")).at(-1)!;
     expect(within(confirm).getByText("Change the Convex backend?")).toBeInTheDocument();
-    for (const host of ["quiz.proxy.rulebox.org", "quiz-site.proxy.rulebox.org", "quiz.relay.example-quiz.dev", "quiz-site.relay.example-quiz.dev"]) {
+    for (const host of ["quiz.proxy.example.com", "quiz-site.proxy.example.com", "quiz.relay.example-quiz.dev", "quiz-site.relay.example-quiz.dev"]) {
       expect(within(confirm).getByText(host)).toBeInTheDocument();
     }
     await user.click(within(confirm).getByRole("button", { name: "Change it for all" }));
@@ -101,9 +101,10 @@ describe("route detail (F3)", () => {
     await user.click(await within(dialog).findByRole("button", { name: "Delete app…" }));
     const confirm = (await screen.findAllByRole("dialog")).at(-1)!;
     expect(within(confirm).getByText(/will stop working right away/)).toBeInTheDocument();
-    expect(within(confirm).getByText("notes.proxy.rulebox.org")).toBeInTheDocument();
-    expect(within(confirm).getByText("notes-site.proxy.rulebox.org")).toBeInTheDocument();
+    expect(within(confirm).getByText("notes.proxy.example.com")).toBeInTheDocument();
+    expect(within(confirm).getByText("notes-site.proxy.example.com")).toBeInTheDocument();
     await user.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(server.state.routes.some((r) => r.deploymentGroup === "grp-notes")).toBe(false));
   });
 });
+

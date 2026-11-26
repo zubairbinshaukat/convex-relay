@@ -101,18 +101,18 @@ describe("session expiry (E19)", () => {
   it("returns to login and shows no data when a call answers 401", async () => {
     const { user, server } = mountApp("demo");
     await loginAsDemo(user);
-    await screen.findByText("quiz.proxy.rulebox.org");
+    await screen.findByText("quiz.proxy.example.com");
     server.controls.expireSession();
     await user.click(screen.getAllByRole("button", { name: "Test now" })[0]!);
     expect(await screen.findByText(/Your session ended/)).toBeInTheDocument();
-    expect(screen.queryByText("quiz.proxy.rulebox.org")).not.toBeInTheDocument();
+    expect(screen.queryByText("quiz.proxy.example.com")).not.toBeInTheDocument();
   });
 
   it("keeps the add-an-app draft across an expired session", async () => {
     const { user, server } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#add";
-    await user.click(await screen.findByLabelText(/rulebox\.org/, { selector: "input" }));
+    await user.click(await screen.findByLabelText(/example\.com/, { selector: "input" }));
     await user.click(screen.getByRole("button", { name: "Next" }));
     await user.type(await screen.findByLabelText(/^Name/), "shop");
     server.controls.expireSession();
@@ -123,4 +123,5 @@ describe("session expiry (E19)", () => {
     expect(JSON.parse(window.localStorage.getItem("relay.draft.add") ?? "{}")).toMatchObject({ name: "shop" });
   });
 });
+
 

@@ -50,7 +50,7 @@ export const glossary = {
   convex: {
     term: "Convex deployment",
     title: "What is a Convex deployment?",
-    body: "It is the online backend your app talks to. Its name looks like gallant-civet-568. You can find it in your Convex dashboard, or copy any address that ends in .convex.cloud or .convex.site.",
+    body: "It is the online backend your app talks to. Its name looks like calm-otter-456. You can find it in your Convex dashboard, or copy any address that ends in .convex.cloud or .convex.site.",
   },
   convexSite: {
     term: ".site address",
@@ -98,3 +98,4 @@ export const glossary = {
     body: "The internet's address book. It tells browsers which server belongs to a name. Whoever manages your domain also manages its DNS records.",
   },
 } as const;
+
