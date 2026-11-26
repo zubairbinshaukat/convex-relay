@@ -12,6 +12,7 @@ export type CfErrorCode =
   | "cloudflare_unavailable"
   | "cloudflare_unreachable"
   | "not_found"
+  | "conflict"
   | "cloudflare_error"
   | "unexpected_response";
 
@@ -42,6 +43,7 @@ const HINTS: Record<CfErrorCode, (e: CfApiError) => string> = {
   cloudflare_unavailable: () => "Cloudflare returned a server error. Try again shortly.",
   cloudflare_unreachable: () => "Could not reach the Cloudflare API. Check connectivity and try again.",
   not_found: () => "Cloudflare does not know this resource. It may have been deleted already.",
+  conflict: () => "Cloudflare reports that this resource (for example a DNS record or Custom Domain for the hostname) already exists.",
   cloudflare_error: () => "Cloudflare rejected the request; see the message for details.",
   unexpected_response: () => "Cloudflare returned a response this client does not understand.",
 };

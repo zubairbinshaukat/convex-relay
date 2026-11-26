@@ -1,12 +1,14 @@
 import { CfApiError, type CfErrorCode, type CfMessage } from "./errors.js";
 import {
   accountSchema,
+  dnsRecordSchema,
   envelopeSchema,
   echSettingSchema,
   tokenVerifySchema,
   workersDomainSchema,
   zoneSchema,
   type Account,
+  type DnsRecord,
   type EchValue,
   type PutWorkersDomainInput,
   type TokenStatus,
@@ -79,6 +81,10 @@ function classify(status: number, errors: CfMessage[]): CfErrorCode {
   if (status === 401) return "invalid_token";
   if (status === 403) return /invalid.*token|token.*(expired|revoked)/i.test(text) ? "invalid_token" : "missing_permission";
   if (status === 404) return "not_found";
+  // The Workers Custom Domain API reports an existing record / attachment for the hostname this way.
+  if (status === 409 || (status === 400 && /already (has|have|exists?|in use|attached)|externally managed|override_existing/i.test(text))) {
+    return "conflict";
+  }
   return "cloudflare_error";
 }
 
@@ -213,6 +219,29 @@ export class CfClient {
       permissions: [PERMISSIONS.workersScriptsRead],
     });
     return this.#parse("listWorkersDomains", workersDomainSchema.array(), result).map(toWorkersDomain);
+  }
+
+  /** `GET /accounts/{accountId}/workers/domains/{domainId}`. Throws `not_found` when the Custom Domain no longer exists. */
+  async getWorkersDomain(domainId: string): Promise<WorkersDomain> {
+    const { result } = await this.#request({
+      operation: "getWorkersDomain",
+      method: "GET",
+      path: `/accounts/${encodeURIComponent(this.#accountId)}/workers/domains/${encodeURIComponent(domainId)}`,
+      permissions: [PERMISSIONS.workersScriptsRead],
+    });
+    return toWorkersDomain(this.#parse("getWorkersDomain", workersDomainSchema, result));
+  }
+
+  /** Read-only: `GET /zones/{zoneId}/dns_records?name=...` (exact name match), for the "hostname already has a record" check (E3). */
+  async listDnsRecords(input: { zoneId: string; name: string }): Promise<DnsRecord[]> {
+    const { result } = await this.#request({
+      operation: "listDnsRecords",
+      method: "GET",
+      path: `/zones/${encodeURIComponent(input.zoneId)}/dns_records`,
+      query: { name: input.name, per_page: "10" },
+      permissions: [PERMISSIONS.dnsEdit],
+    });
+    return this.#parse("listDnsRecords", dnsRecordSchema.array(), result).map((r) => ({ id: r.id, type: r.type, name: r.name }));
   }
 
   /** `PUT /accounts/{accountId}/workers/domains`: attach a hostname to a Worker as a Custom Domain. */

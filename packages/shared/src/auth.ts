@@ -2,7 +2,13 @@ import { z } from "zod";
 
 /** Error body returned by every failing `/api` call (PRD 4.2). */
 export const apiErrorBodySchema = z.object({
-  error: z.object({ code: z.string(), message: z.string(), hint: z.string() }),
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    hint: z.string(),
+    /** Optional machine-readable extras, e.g. `{ existingRouteId }` for `hostname_taken`. */
+    details: z.record(z.string(), z.unknown()).optional(),
+  }),
 });
 export type ApiErrorBody = z.infer<typeof apiErrorBodySchema>;
 

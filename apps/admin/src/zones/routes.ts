@@ -16,6 +16,7 @@ import { cf, toApiError } from "../cloudflare.js";
 import type { AppEnv } from "../env.js";
 import { ApiError } from "../errors.js";
 import { readJson, validate } from "../http.js";
+import { nextTimestamp } from "../time.js";
 
 export const zoneRoutes = new Hono<AppEnv>();
 
@@ -54,12 +55,6 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 function errorInfo(error: unknown): ErrorInfo {
   if (error instanceof CfApiError) return error.toApiError();
   return { code: "unknown", message: "Could not read the ECH setting.", hint: "Try again; check the Worker logs if it persists." };
-}
-
-/** Strictly after `previous` even when two writes land in the same millisecond, so `updated_at` works as a version. */
-function nextTimestamp(previous: string | null): string {
-  const now = new Date().toISOString();
-  return previous !== null && now <= previous ? new Date(Date.parse(previous) + 1).toISOString() : now;
 }
 
 const conflict = () =>

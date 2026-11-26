@@ -9,6 +9,9 @@
     "db:migrate": "wrangler d1 migrations apply relay_db --local",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
+  "devDependencies": {
+    "@convex-relay/relay-core": "workspace:*"
+  },
   "dependencies": {
     "@convex-relay/cf-client": "workspace:*",
     "@convex-relay/shared": "workspace:*",

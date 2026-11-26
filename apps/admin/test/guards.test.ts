@@ -5,14 +5,30 @@ import { call, createSession, json, resetDb } from "./helpers.js";
 
 const Z1 = "1".repeat(32);
 
-/** Every endpoint added in M2 step 2a. */
-const ENDPOINTS: Array<{ method: "GET" | "POST" | "PATCH"; path: string; body?: unknown }> = [
+/** Status an endpoint answers once the guards pass (the route/domain ids below do not exist, so most answer 404). */
+interface Endpoint {
+  method: "GET" | "POST" | "PATCH" | "DELETE";
+  path: string;
+  body?: unknown;
+  workStatus?: number;
+}
+
+const ROUTE = "00000000-0000-4000-8000-000000000000";
+
+/** Every endpoint added in M2 steps 2a and 2b. */
+const ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/api/zones" },
   { method: "PATCH", path: `/api/zones/${Z1}`, body: { enabled: true } },
   { method: "POST", path: `/api/zones/${Z1}/ech-off`, body: {} },
   { method: "GET", path: "/api/health" },
   { method: "POST", path: "/api/probe", body: { target: "gallant-civet-568" } },
   { method: "GET", path: "/api/audit" },
+  { method: "POST", path: "/api/deployments", body: { domainId: "nope", name: "quiz", target: "gallant-civet-568" }, workStatus: 404 },
+  { method: "GET", path: "/api/routes" },
+  { method: "GET", path: `/api/routes/${ROUTE}`, workStatus: 404 },
+  { method: "PATCH", path: `/api/routes/${ROUTE}`, body: { enabled: false, expectedUpdatedAt: "x" }, workStatus: 404 },
+  { method: "DELETE", path: `/api/routes/${ROUTE}`, workStatus: 404 },
+  { method: "POST", path: `/api/routes/${ROUTE}/check`, body: {}, workStatus: 404 },
 ];
 
 beforeEach(resetDb);
@@ -67,7 +83,7 @@ describe.each(ENDPOINTS)("$method $path", (endpoint) => {
     const cookie = await createSession();
     const cf = fakeCloudflare({ zones: [{ id: Z1, name: "a.org" }] });
     const res = await call(endpoint.path, options({ cookie, deps: { ...cf.deps(), fetch: async () => new Response("ok") } }));
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(endpoint.workStatus ?? 200);
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 });

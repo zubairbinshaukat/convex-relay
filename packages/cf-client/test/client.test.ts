@@ -116,6 +116,38 @@ describe("operations", () => {
     expect(del.url.pathname).toBe("/client/v4/accounts/acct1/workers/domains/d1");
     expect(del.init.method).toBe("DELETE");
   });
+  it("getWorkersDomain reads one Custom Domain and a 404 is not_found", async () => {
+    const { client, fetchMock } = setup(ok(domain), fail(404, [{ code: 10007, message: "not found" }]));
+    expect(await client.getWorkersDomain("d1")).toMatchObject({ id: "d1", hostname: "quiz.proxy.example.org", service: "relay", zoneId: "z1" });
+    const read = lastCall(fetchMock, 0);
+    expect(read.url.pathname).toBe("/client/v4/accounts/acct1/workers/domains/d1");
+    expect(read.init.method).toBe("GET");
+    await expect(client.getWorkersDomain("gone")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("listDnsRecords asks for the exact name and maps the records", async () => {
+    const { client, fetchMock } = setup(
+      ok([{ id: "r1", type: "CNAME", name: "quiz.proxy.example.org", content: "x.example.net", proxied: true }]),
+      ok([]),
+    );
+    expect(await client.listDnsRecords({ zoneId: "z1", name: "quiz.proxy.example.org" })).toEqual([
+      { id: "r1", type: "CNAME", name: "quiz.proxy.example.org" },
+    ]);
+    const { url, init } = lastCall(fetchMock, 0);
+    expect(url.pathname).toBe("/client/v4/zones/z1/dns_records");
+    expect(url.searchParams.get("name")).toBe("quiz.proxy.example.org");
+    expect(init.method).toBe("GET");
+    expect(init.body).toBeUndefined();
+    expect(await client.listDnsRecords({ zoneId: "z1", name: "free.proxy.example.org" })).toEqual([]);
+  });
+
+  it("listDnsRecords names the DNS permission when refused (E12)", async () => {
+    const { client } = setup(fail(403, [{ code: 10000, message: "Authentication error" }]));
+    await expect(client.listDnsRecords({ zoneId: "z1", name: "a.b.org" })).rejects.toMatchObject({
+      code: "missing_permission",
+      missingPermissions: [PERMISSIONS.dnsEdit],
+    });
+  });
 });
 
 describe("retry with backoff (E13)", () => {
@@ -204,6 +236,21 @@ describe("error mapping", () => {
       code: "cloudflare_error",
       message: "bad",
     });
+  });
+
+  it("maps an existing-record / existing-attachment answer to conflict, without retrying", async () => {
+    for (const response of [
+      fail(409, [{ code: 100117, message: "Hostname already exists" }]),
+      fail(400, [{ code: 100117, message: "Hostname 'a.b.org' already has externally managed DNS records (A, AAAA, or CNAME)" }]),
+      fail(400, [{ code: 1, message: "This hostname is already in use by another Worker" }]),
+    ]) {
+      const { client, fetchMock, sleep } = setup(response);
+      const error = (await client.putWorkersDomain({ hostname: "a.b.org", service: "relay", zoneId: "z" }).catch((e: unknown) => e)) as CfApiError;
+      expect(error).toMatchObject({ code: "conflict" });
+      expect(error.toApiError().hint).toContain("already exists");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    }
   });
 
   it("success:false on a 200 is an error", async () => {

@@ -7,6 +7,8 @@ import type { AppEnv, Env } from "./env.js";
 import { ApiError } from "./errors.js";
 import { healthRoutes } from "./health.js";
 import { csrfGuard, requireSession, securityHeaders } from "./middleware.js";
+import { deploymentRoutes } from "./deployments/create.js";
+import { routeRoutes } from "./deployments/routes.js";
 import { probeRoutes } from "./probe.js";
 import { zoneRoutes } from "./zones/routes.js";
 
@@ -33,6 +35,8 @@ export function createApp(overrides: Partial<Deps> = {}): Hono<AppEnv> {
   app.route("/api/health", healthRoutes);
   app.route("/api/probe", probeRoutes);
   app.route("/api/audit", auditRoutes);
+  app.route("/api/deployments", deploymentRoutes);
+  app.route("/api/routes", routeRoutes);
 
   app.get("/api/me", (c) => {
     const session = c.get("session");

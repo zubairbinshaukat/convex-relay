@@ -36,6 +36,14 @@ export const workersDomainSchema = z.object({
   environment: z.string().optional(),
 });
 
+export const dnsRecordSchema = z.object({ id: z.string(), type: z.string(), name: z.string() });
+
+export interface DnsRecord {
+  id: string;
+  type: string;
+  name: string;
+}
+
 export interface TokenStatus {
   id: string;
   status: string;

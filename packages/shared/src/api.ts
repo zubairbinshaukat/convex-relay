@@ -219,3 +219,160 @@ export interface AuditListResponse {
   /** Pass as `cursor` for the next (older) page; `null` on the last page. */
   nextCursor: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// routes and deployments (Mode A)
+// ---------------------------------------------------------------------------
+
+export const ROUTE_STATUSES = ["provisioning", "pending_dns", "pending_cert", "active", "error", "disabled"] as const;
+export type RouteStatus = (typeof ROUTE_STATUSES)[number];
+export type RouteKind = "cloud" | "site";
+
+/** E11: shown after every create / edit. */
+export const PROPAGATION_NOTE = "Live everywhere within about 60 seconds.";
+
+/** Id of a route as it appears in `/api/routes/:id`. Lenient on purpose: any id this admin generated. */
+export const routeIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, { message: "Not a valid route id." });
+
+/** Free-text project label: trimmed, at most 64 characters, no control characters. Empty means "no label". */
+export const projectLabelSchema = z
+  .string()
+  .trim()
+  .max(64, { message: "Project label is longer than 64 characters." })
+  // eslint-disable-next-line no-control-regex
+  .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), { message: "Project label must not contain control characters." })
+  .transform((v) => (v === "" ? null : v));
+
+/**
+ * `POST /api/deployments`. `name` and `target` are checked by the route (not here) so that each
+ * failure has its own error code: E1 `invalid_name`, E4 `hostname_too_long`, E5 `invalid_target`.
+ */
+export const deploymentCreateRequestSchema = z.strictObject({
+  domainId: z.string().min(1).max(64),
+  name: z.string().trim().toLowerCase().max(253, { message: "Name is too long." }),
+  target: z.string().max(512, { message: "Target is too long." }),
+  includeSite: z.boolean().default(true),
+  projectLabel: projectLabelSchema.optional(),
+  saveAnyway: z.boolean().default(false),
+});
+export type DeploymentCreateRequest = z.output<typeof deploymentCreateRequestSchema>;
+
+/** `PATCH /api/routes/:id`. `expectedUpdatedAt` is required: it is the optimistic-concurrency token (E14). */
+export const routePatchRequestSchema = z
+  .strictObject({
+    target: z.string().max(512, { message: "Target is too long." }).optional(),
+    projectLabel: projectLabelSchema.nullable().optional(),
+    enabled: z.boolean().optional(),
+    expectedUpdatedAt: z.string().min(1).max(64),
+  })
+  .refine((v) => v.target !== undefined || v.projectLabel !== undefined || v.enabled !== undefined, {
+    message: "Send at least one of `target`, `projectLabel` or `enabled`.",
+  });
+export type RoutePatchRequest = z.output<typeof routePatchRequestSchema>;
+
+/** `GET /api/routes` query string. Output is normalised (`null` = no filter). */
+export const routeListQuerySchema = z
+  .strictObject({
+    domainId: z.string().min(1).max(64).optional(),
+    status: z.enum(ROUTE_STATUSES).optional(),
+    q: z.string().trim().toLowerCase().max(253).optional(),
+  })
+  .transform((q) => ({ domainId: q.domainId ?? null, status: q.status ?? null, q: q.q === undefined || q.q === "" ? null : q.q }));
+
+export interface RouteDto {
+  id: string;
+  hostname: string;
+  kind: RouteKind;
+  /** Convex origin the relay forwards to, e.g. `https://gallant-civet-568.convex.cloud`. */
+  target: string;
+  enabled: boolean;
+  status: RouteStatus;
+  statusDetail: string | null;
+  lastCheckedAt: string | null;
+  projectLabel: string | null;
+  deploymentGroup: string;
+  domainId: string;
+  domainName: string;
+  cfResourceType: string;
+  cfResourceId: string | null;
+  createdAt: string;
+  /** Optimistic-concurrency token for `PATCH /api/routes/:id` (E14). */
+  updatedAt: string;
+}
+
+export interface ApiWarning {
+  code: string;
+  message: string;
+}
+
+export interface DeploymentCreateResponse {
+  /** `deployment_group` shared by the cloud and site routes. */
+  group: string;
+  routes: RouteDto[];
+  warnings: ApiWarning[];
+  /** E11. */
+  note: string;
+}
+
+export interface RouteListResponse {
+  routes: RouteDto[];
+}
+
+export interface EnvLines {
+  vite: string;
+  next: string;
+  generic: string;
+}
+
+export interface RouteDetailResponse {
+  route: RouteDto;
+  domain: { id: string; name: string; mode: string; proxyBase: string; enabled: boolean };
+  /** Other routes of the same `deployment_group`. */
+  siblings: RouteDto[];
+  /** `https://<hostname>` of this route. */
+  url: string;
+  env: EnvLines;
+}
+
+export interface RoutePatchResponse {
+  route: RouteDto;
+  note: string;
+}
+
+export interface RouteDeleteResponse {
+  deleted: true;
+  id: string;
+  hostname: string;
+}
+
+export type CheckState = "pass" | "fail" | "warn" | "skipped";
+
+export interface CheckItem {
+  id: "registered" | "custom_domain" | "relay" | "ech";
+  label: string;
+  state: CheckState;
+  detail: string | null;
+  checkedAt: string;
+}
+
+export interface RouteCheckResponse {
+  route: RouteDto;
+  status: RouteStatus;
+  statusDetail: string | null;
+  checkedAt: string;
+  /** E10 / E24: ECH is on for the zone. A warning, never a failure. `null` when it could not be read. */
+  echOn: boolean | null;
+  checks: CheckItem[];
+}
+
+/**
+ * Env-var blocks for the route detail screen (PRD F3). `cloud` / `site` are full hostnames of the
+ * deployment (either may be absent when only one route exists).
+ */
+export function buildEnvLines(cloud: string | null, site: string | null): EnvLines {
+  const lines = (clientKey: string): string =>
+    [cloud === null ? null : `${clientKey}=https://${cloud}`, site === null ? null : `CONVEX_SITE_URL=https://${site}`]
+      .filter((line): line is string => line !== null)
+      .join("\n");
+  return { vite: lines("VITE_CONVEX_URL"), next: lines("NEXT_PUBLIC_CONVEX_URL"), generic: lines("CONVEX_URL") };
+}

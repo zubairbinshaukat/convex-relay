@@ -38,6 +38,10 @@ importers:
       zod:
         specifier: 4.6.6
         version: 4.6.6
+    devDependencies:
+      '@convex-relay/relay-core':
+        specifier: workspace:*
+        version: link:../../packages/relay-core
 
   apps/relay:
     dependencies:

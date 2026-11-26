@@ -51,6 +51,7 @@ const CF_STATUS: Record<CfApiError["code"], number> = {
   missing_permission: 403,
   rate_limited: 429,
   not_found: 404,
+  conflict: 409,
   invalid_token: 502,
   cloudflare_unavailable: 502,
   cloudflare_unreachable: 502,
