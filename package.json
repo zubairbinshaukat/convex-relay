@@ -1,0 +1,27 @@
+{
+  "name": "convex-relay",
+  "private": true,
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "dev:relay": "pnpm --filter @convex-relay/relay dev",
+    "deploy:relay": "pnpm --filter @convex-relay/relay run deploy",
+    "dev:admin": "pnpm --filter @convex-relay/admin run dev",
+    "deploy:admin": "pnpm --filter @convex-relay/admin run deploy",
+    "db:migrate": "pnpm --filter @convex-relay/admin run db:migrate",
+    "admin:reset": "node scripts/admin-reset.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.9.2",
+    "@cloudflare/workers-types": "5.20261125.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.9",
+    "wrangler": "4.124.0"
+  }
+}
