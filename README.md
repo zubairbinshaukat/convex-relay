@@ -302,7 +302,7 @@ The admin Worker validates your session on every `/api` call, writes to D1 (sour
 
 ## Security model
 
-- **Login.** Built-in username, password (PBKDF2-SHA256, 210,000 iterations, per-user salt) and a 6-digit authenticator code (RFC 6238). TOTP secrets are encrypted at rest (AES-256-GCM). Ten single-use recovery codes are stored only as hashes. Nothing is sent to a third party.
+- **Login.** Built-in username, password (PBKDF2-SHA256, 100,000 iterations (the most the Workers runtime allows), per-user salt) and a 6-digit authenticator code (RFC 6238). TOTP secrets are encrypted at rest (AES-256-GCM). Ten single-use recovery codes are stored only as hashes. Nothing is sent to a third party.
 - **Sessions.** A random 256-bit id in an `HttpOnly; Secure; SameSite=Strict` cookie, valid for 7 days, stored hashed in D1. "Log out all devices" ends all of them.
 - **Brute force.** Failed logins are rate-limited per username and per IP, with the same generic message for a wrong username, password or code.
 - **CSRF.** State-changing API calls must be JSON and carry an `Origin` equal to your admin host.

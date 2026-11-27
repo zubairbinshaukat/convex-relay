@@ -1,13 +1,18 @@
 import { fromBase64, randomBytes, toBase64, utf8 } from "./bytes.js";
 
 /**
- * PBKDF2-SHA256 work factor for NEW hashes (PRD 6.1 asks for 210 000).
+ * PBKDF2-SHA256 work factor for NEW hashes.
+ *
+ * 100 000 is the MAXIMUM the Cloudflare Workers runtime accepts for PBKDF2: a higher count makes
+ * `deriveBits` throw `NotSupportedError` in production (the PRD's 210 000 fails on the real platform,
+ * even though the local test runtime accepts it). The password is only the first factor; the TOTP
+ * code and the login rate limits (PRD 6.1) carry the rest of the protection.
  *
  * The iteration count is stored inside every hash string, and verification always uses the
- * stored count, so this constant can be raised later: `needsRehash` flags old hashes and
+ * stored count, so this constant can be changed later: `needsRehash` flags old hashes and
  * login upgrades them.
  */
-export const PBKDF2_ITERATIONS = 210_000;
+export const PBKDF2_ITERATIONS = 100_000;
 
 const SCHEME = "pbkdf2-sha256";
 const HASH_BYTES = 32;

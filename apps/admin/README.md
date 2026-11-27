@@ -412,7 +412,8 @@ one `audit_log` row with actor `cli`; the audit history is kept.
 
 ## Auth design notes
 
-- Password: PBKDF2-SHA256, 210 000 iterations (`PBKDF2_ITERATIONS` in `src/crypto/password.ts`),
+- Password: PBKDF2-SHA256, 100 000 iterations (`PBKDF2_ITERATIONS` in `src/crypto/password.ts`; this is the
+  maximum the Workers runtime accepts, a higher count throws `NotSupportedError` in production),
   per-user salt. The iteration count is stored in each hash and old hashes are upgraded at login,
   so the constant can be raised later.
 - TOTP: RFC 6238, SHA-1, 6 digits, 30 s step, accepts the previous and next step. Implemented in

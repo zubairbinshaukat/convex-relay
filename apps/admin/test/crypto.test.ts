@@ -101,10 +101,13 @@ describe("otpauth URI", () => {
 });
 
 describe("password hashing (PBKDF2-SHA256)", () => {
-  it("targets 210 000 iterations and workerd accepts that count", async () => {
-    expect(PBKDF2_ITERATIONS).toBe(210_000);
+  it("uses 100 000 iterations, the most the production Workers runtime accepts", async () => {
+    // Production workerd throws NotSupportedError above 100 000 (found on the first real deploy); the local
+    // test runtime does not enforce it, so this guard is the only thing that stops the constant creeping up.
+    expect(PBKDF2_ITERATIONS).toBeLessThanOrEqual(100_000);
+    expect(PBKDF2_ITERATIONS).toBe(100_000);
     const record = await hashPassword("pw-for-iteration-check");
-    expect(record.hash.startsWith("pbkdf2-sha256$210000$")).toBe(true);
+    expect(record.hash.startsWith("pbkdf2-sha256$100000$")).toBe(true);
     expect(await verifyPassword("pw-for-iteration-check", record)).toBe(true);
   });
   it("uses a per-user random salt", async () => {

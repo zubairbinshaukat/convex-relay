@@ -677,7 +677,8 @@ v1.0 (M2) ships `password_totp` with recovery codes only. `passkey` lands in M4;
 
 ### Login (`password_totp`)
 - Username + password + 6-digit TOTP (RFC 6238, 30 s step, ±1 step allowed).
-- Password hashed with PBKDF2-SHA256 (Web Crypto, 210k iterations, per-user salt).
+- Password hashed with PBKDF2-SHA256 (Web Crypto, 100k iterations, per-user salt). Amended 27 Nov 2026: the
+  Workers runtime rejects more than 100k PBKDF2 iterations (`NotSupportedError`), so 100k is the maximum.
 - TOTP secret stored encrypted (AES-GCM, key from `SESSION_SECRET`).
 - Recovery code can replace TOTP once; each code single-use, stored hashed.
 

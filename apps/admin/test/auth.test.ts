@@ -87,7 +87,7 @@ describe("setup", () => {
 
     const [admin] = await rows<Record<string, string>>("SELECT * FROM admin");
     expect(admin).toMatchObject({ username: USERNAME });
-    expect(admin!["password_hash"]).toMatch(/^pbkdf2-sha256\$210000\$/);
+    expect(admin!["password_hash"]).toMatch(/^pbkdf2-sha256\$100000\$/);
     expect(admin!["password_salt"]).toMatch(/^[A-Za-z0-9+/]+=*$/);
     expect(admin!["totp_secret_enc"]).toMatch(/^v1\./);
     expect(admin!["totp_secret_enc"]).not.toContain(totpSecret);
@@ -271,7 +271,7 @@ describe("login", () => {
       .run();
     expect((await loginTotp(secret)).status).toBe(200);
     const [row] = await rows<{ password_hash: string }>("SELECT password_hash FROM admin");
-    expect(row!.password_hash.startsWith("pbkdf2-sha256$210000$")).toBe(true);
+    expect(row!.password_hash.startsWith("pbkdf2-sha256$100000$")).toBe(true);
     expect((await loginTotp(secret)).status).toBe(200);
   });
 });
