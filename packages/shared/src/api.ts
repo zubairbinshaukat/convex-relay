@@ -334,6 +334,8 @@ export interface RouteDetailResponse {
   /** `https://<hostname>` of this route. */
   url: string;
   env: EnvLines;
+  /** Mode B only: the DNS records the owner adds at the external provider, live from Cloudflare. `null` for Mode A routes. */
+  dnsRecords: DnsRecordsCard | null;
 }
 
 export interface RoutePatchResponse {
@@ -345,16 +347,34 @@ export interface RouteDeleteResponse {
   deleted: true;
   id: string;
   hostname: string;
+  /** E15: records to remove at the external DNS provider. Empty for Mode A routes. */
+  reminder: DnsReminderRecord[];
 }
 
 export type CheckState = "pass" | "fail" | "warn" | "skipped";
 
 export interface CheckItem {
-  id: "registered" | "custom_domain" | "relay" | "ech";
+  /**
+   * `custom_domain` is the Workers Custom Domain of a Mode A route. Mode B routes report `custom_hostname`
+   * (the Cloudflare for SaaS custom hostname), `hostname_dns` (Cloudflare has seen the CNAME) and `certificate`.
+   */
+  id: "registered" | "custom_domain" | "custom_hostname" | "hostname_dns" | "certificate" | "relay" | "ech";
   label: string;
   state: CheckState;
   detail: string | null;
   checkedAt: string;
+}
+
+/** What Cloudflare reported for a Mode B route's custom hostname during a check (statuses verbatim). */
+export interface ExternalCheckInfo {
+  /** Custom hostname status: `pending`, `active`, `moved`, ...; `null` when Cloudflare no longer has it. */
+  hostnameStatus: string | null;
+  /** Certificate status: `pending_validation`, `active`, ...; `null` when absent. */
+  sslStatus: string | null;
+  verificationErrors: string[];
+  sslErrors: string[];
+  /** True when this check asked Cloudflare to restart validation. */
+  refreshed: boolean;
 }
 
 export interface RouteCheckResponse {
@@ -362,9 +382,151 @@ export interface RouteCheckResponse {
   status: RouteStatus;
   statusDetail: string | null;
   checkedAt: string;
-  /** E10 / E24: ECH is on for the zone. A warning, never a failure. `null` when it could not be read. */
+  /** E10 / E24: ECH is on for the zone (for Mode B: the HOST zone). A warning, never a failure. `null` when it could not be read. */
   echOn: boolean | null;
   checks: CheckItem[];
+  /** E9: a Mode B route has been waiting for its DNS records for more than 24 hours. Always false for Mode A. */
+  reminderDue: boolean;
+  /** Mode B only; `null` for Mode A routes. */
+  external: ExternalCheckInfo | null;
+}
+
+// ---------------------------------------------------------------------------
+// external domains (Mode B, Cloudflare for SaaS)
+// ---------------------------------------------------------------------------
+
+export type DnsRecordPurpose = "traffic" | "cert" | "ownership";
+export type DnsRecordState = "pending" | "verified" | "error";
+
+/** One record the owner adds at the external DNS provider. Names and values are complete (`quiz.proxy.example.com`). */
+export interface DnsRecordDto {
+  id: string;
+  /** `traffic`: CNAME to the fallback origin. `cert`: certificate validation. `ownership`: optional hostname pre-validation. */
+  purpose: DnsRecordPurpose;
+  type: "CNAME" | "TXT";
+  name: string;
+  value: string;
+  /** Live, from Cloudflare: `verified` = Cloudflare has seen it / the step it belongs to is done. */
+  status: DnsRecordState;
+  /** False for records that are only needed in special cases (pre-validation, DCV delegation). */
+  required: boolean;
+  detail: string | null;
+}
+
+export interface DnsRecordsCard {
+  hostname: string;
+  /** The external domain the hostname lives in; the provider's DNS screen is for this domain. */
+  domain: string;
+  hostZoneName: string | null;
+  /** CNAME target (the host zone's fallback origin); `null` when it could not be read. */
+  fallbackOrigin: string | null;
+  /** `ssl.method` Cloudflare uses for the certificate: `http` needs no DNS record besides the CNAME. */
+  certificateMethod: string | null;
+  hostnameStatus: string | null;
+  sslStatus: string | null;
+  /** Errors Cloudflare reports for the hostname and the certificate, verbatim. */
+  errors: string[];
+  records: DnsRecordDto[];
+}
+
+/** E15: a record the owner should remove at the provider after a route is deleted. */
+export interface DnsReminderRecord {
+  type: "CNAME" | "TXT";
+  name: string;
+  /** What it was for, in a few words. */
+  note: string;
+}
+
+export const externalDomainCreateRequestSchema = z.strictObject({
+  /** The owner's domain (`example.com`). Apps are created on a subdomain of `proxyBase`. */
+  name: z.string().trim().toLowerCase().max(MAX_HOSTNAME_LENGTH, { message: "Hostname is longer than 253 characters." }),
+  /** Cloudflare zone id of the host zone (an enabled Cloudflare-mode domain of this account). */
+  hostZoneId: zoneIdSchema,
+  /** Defaults to `proxy.<name>`. Must be the domain or a name inside it. */
+  proxyBase: z.string().trim().toLowerCase().max(MAX_HOSTNAME_LENGTH).optional(),
+});
+export type ExternalDomainCreateRequest = z.output<typeof externalDomainCreateRequestSchema>;
+
+export const externalDomainIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, { message: "Not a valid external domain id." });
+
+/** `GET /api/external-domains/setup` (before the domain exists). */
+export const hostZoneSetupQuerySchema = z.strictObject({
+  hostZoneId: zoneIdSchema,
+  proxyBase: z.string().trim().toLowerCase().max(MAX_HOSTNAME_LENGTH).refine(isValidHostname, { message: "Not a valid hostname." }),
+});
+
+export interface ExternalDomainDto {
+  id: string;
+  name: string;
+  /** Apps are `<app>.<proxyBase>`. */
+  proxyBase: string;
+  hostZoneId: string;
+  /** Name of the host zone; `null` when it is no longer a domain of this panel. */
+  hostZoneName: string | null;
+  routeCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExternalDomainListResponse {
+  domains: ExternalDomainDto[];
+}
+
+export interface ExternalDomainCreateResponse {
+  domain: ExternalDomainDto;
+}
+
+export interface ExternalDomainDeleteResponse {
+  deleted: true;
+  id: string;
+  name: string;
+}
+
+export type SetupCheckState = "pass" | "fail" | "warn" | "unknown";
+export type SetupCheckId =
+  | "token_permission"
+  | "custom_hostnames_enabled"
+  | "fallback_origin"
+  | "fallback_record"
+  | "relay_route"
+  | "host_zone_ech";
+
+/** One prerequisite of the host zone (PRD F4), read-only, with the fix in plain language. */
+export interface SetupCheckDto {
+  id: SetupCheckId;
+  label: string;
+  state: SetupCheckState;
+  detail: string | null;
+  /** What to do when it is not `pass`; `null` when nothing is needed. */
+  fix: string | null;
+  /** Section of README.md that explains the step, e.g. `external-domains-step-2`. */
+  readme: string | null;
+  /** False for the ECH warning: the zone works without it, but browsers on ECH-blocking networks do not. */
+  required: boolean;
+}
+
+/** One manual step of the one-time host zone setup, with the exact values to type. */
+export interface SetupStep {
+  id: string;
+  title: string;
+  detail: string;
+  values: Array<{ label: string; value: string }>;
+}
+
+export interface HostZoneSetupResponse {
+  hostZoneId: string;
+  hostZoneName: string;
+  proxyBase: string;
+  /** Every required check passes. */
+  ready: boolean;
+  checks: SetupCheckDto[];
+  /** The exact one-time steps for this host zone; the admin never performs them. */
+  steps: SetupStep[];
+  /** The route pattern the setup recommends (`*.proxy.example.com/*`). */
+  relayPattern: string;
+  /** What owners point their CNAMEs at; `null` until the fallback origin is set. */
+  fallbackOrigin: string | null;
+  checkedAt: string;
 }
 
 /**
@@ -513,6 +675,8 @@ export interface HostnameRemoveResponse {
   routes: Array<{ id: string; hostname: string; kind: RouteKind }>;
   /** The primary after the removal. */
   primary: string | null;
+  /** E15: records to remove at the external DNS provider. Empty for Mode A hostnames. */
+  reminder: DnsReminderRecord[];
 }
 
 export interface PrimaryPatchResponse {
@@ -558,6 +722,8 @@ export interface DeploymentDeleteResponse {
   deleted: true;
   group: string;
   routes: DeploymentDeleteRouteResult[];
+  /** E15: records to remove at the external DNS provider. Empty for Mode A deployments. */
+  reminder: DnsReminderRecord[];
 }
 
 // ---------------------------------------------------------------------------

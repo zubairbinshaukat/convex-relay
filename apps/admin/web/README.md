@@ -34,7 +34,7 @@ Switching between mock and real needs no UI change: the UI only talks to `src/ap
 
 ```
 src/
-  api/        typed client (client.ts), endpoints (endpoints.ts, shared Zod schemas), view types and planned-feature schemas (types.ts),
+  api/        typed client (client.ts), endpoints (endpoints.ts, shared Zod schemas), view types (types.ts),
               multi-call reads (loaders.ts, views.ts), the error codes the UI maps (codes.ts), query keys and polling (queries.ts)
   mock/       in-browser demo API (server.ts) and its installer
   strings/    every user-facing string, by area (English only; one typed dictionary)
@@ -79,7 +79,7 @@ What the screens combine (`src/api/loaders.ts`, `views.ts`):
 
 `src/api/codes.ts` lists every error code the UI gives a meaning of its own (a step, a field, a special message); the contract test checks that each one is a code the Worker can emit. Everything else is shown with the API's own `message` and `hint`. Error bodies are always `{ error: { code, message, hint, details? } }`. `404 not_found` means "this path does not exist on the server" (a feature of a later version); a deleted route, deployment or hostname is `route_not_found`, `deployment_not_found` or `hostname_not_found`, and a Cloudflare 404 is `cloudflare_not_found`.
 
-Only external domains (`/api/external-domains`, DNS record cards on a route, the "records to remove" reminder) are **planned** and described in `src/api/types.ts` as optional extensions; the real server answers 404 `not_found` and the UI shows "not available in this version yet". The demo server implements them so the guide can be shown. `lastSeen` (when the relay last served an address, E25) is `null` on the real server; the demo server fills it in.
+External domains (`/api/external-domains`, the host zone checklist, DNS record cards on a route, the "records to remove" reminder) are part of the real API and their schemas live in `@convex-relay/shared` like every other answer. An older admin answers 404 `not_found` there and the UI shows "not available in this version yet". The demo server simulates Cloudflare for SaaS (a check advances a custom hostname from pending to active). `lastSeen` (when the relay last served an address, E25) is `null` on the real server; the demo server fills it in.
 ## Provider guide content
 
 `src/guide/providers.ts` holds the per-provider steps for the "Connect your own domain" guide. Each entry has `lastVerified`, a `verification` level (`verified`, `partial`, `generic`) and a `note` for anything that could not be confirmed. Rules for editing it are in [CONTRIBUTING.md](../../../CONTRIBUTING.md).

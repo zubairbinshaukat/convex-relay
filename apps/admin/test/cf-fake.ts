@@ -13,12 +13,16 @@ export interface FakeCfConfig {
   ech?: Record<string, "on" | "off">;
   tokenStatus?: string;
   /** DNS records that exist before the test starts (E3). */
-  dnsRecords?: Array<{ zoneId: string; name: string; type?: string }>;
+  dnsRecords?: Array<{ zoneId: string; name: string; type?: string; content?: string; proxied?: boolean }>;
+  /** Workers routes that exist before the test starts (Mode B setup check). */
+  routes?: Array<{ zoneId: string; pattern: string; script: string | null }>;
 }
 
 interface Failure {
   status: number;
   message?: string | undefined;
+  /** Cloudflare API error code in the envelope; defaults to 1000 + status. */
+  code?: number | undefined;
   /** Only fail calls whose JSON body satisfies this. */
   when?: ((body: unknown) => boolean) | undefined;
   /** Fail this many matching calls, then behave normally. Default: always. */
@@ -28,6 +32,8 @@ interface Failure {
 export interface FailOptions {
   when?: (body: unknown) => boolean;
   times?: number;
+  /** Cloudflare API error code, e.g. 1404 (Custom Hostnames not enabled). */
+  code?: number;
 }
 
 export interface FakeWorkersDomain {
@@ -43,6 +49,51 @@ interface FakeDnsRecord {
   zoneId: string;
   type: string;
   name: string;
+  content?: string | undefined;
+  proxied?: boolean | undefined;
+}
+
+export interface FakeValidationRecord {
+  status?: string;
+  txt_name?: string;
+  txt_value?: string;
+  http_url?: string;
+  http_body?: string;
+  cname?: string;
+  cname_target?: string;
+}
+
+/** A Cloudflare for SaaS custom hostname as the fake stores it (field names are the API's). */
+export interface FakeCustomHostname {
+  id: string;
+  zoneId: string;
+  hostname: string;
+  status: string;
+  verification_errors: string[];
+  created_at: string;
+  ownership_verification: { type: "txt"; name: string; value: string };
+  ssl: {
+    id: string;
+    status: string;
+    method: string;
+    type: string;
+    validation_errors: Array<{ message: string }>;
+    validation_records: FakeValidationRecord[];
+    dcv_delegation_records: FakeValidationRecord[];
+  };
+}
+
+export interface FakeFallbackOrigin {
+  origin: string;
+  status: string;
+  errors: string[];
+}
+
+export interface FakeRoute {
+  id: string;
+  zoneId: string;
+  pattern: string;
+  script: string | null;
 }
 
 export interface RecordedCall {
@@ -53,8 +104,8 @@ export interface RecordedCall {
 }
 
 const ok = (result: unknown): Response => Response.json({ success: true, errors: [], messages: [], result });
-const fail = (status: number, message: string): Response =>
-  Response.json({ success: false, errors: [{ code: 1000 + status, message }], messages: [], result: null }, { status });
+const fail = (status: number, message: string, code = 1000 + status): Response =>
+  Response.json({ success: false, errors: [{ code, message }], messages: [], result: null }, { status });
 
 export const FAKE_TOKEN = "test-cf-api-token-not-real";
 export const FAKE_ACCOUNT = "acct-test";
@@ -70,8 +121,57 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
   const calls: RecordedCall[] = [];
   let tokenStatus = config.tokenStatus ?? "active";
   const workersDomains = new Map<string, FakeWorkersDomain>();
-  const dnsRecords: FakeDnsRecord[] = (config.dnsRecords ?? []).map((r, i) => ({ id: `dns-seed-${i}`, zoneId: r.zoneId, type: r.type ?? "A", name: r.name }));
+  const dnsRecords: FakeDnsRecord[] = (config.dnsRecords ?? []).map((r, i) => ({
+    id: `dns-seed-${i}`,
+    zoneId: r.zoneId,
+    type: r.type ?? "A",
+    name: r.name,
+    content: r.content,
+    proxied: r.proxied,
+  }));
   let sequence = 0;
+
+  // Cloudflare for SaaS (Mode B). By default every zone is a fully set up host zone: Custom Hostnames enabled and a
+  // fallback origin `saas.<zone>` that is active. Tests break one piece at a time with the setters below.
+  const customHostnames = new Map<string, FakeCustomHostname>();
+  const saasDisabled = new Set<string>();
+  const fallbackOrigins = new Map<string, FakeFallbackOrigin | null>();
+  const routes: FakeRoute[] = (config.routes ?? []).map((r, i) => ({ id: `route-seed-${i}`, ...r }));
+  /** Refresh (PATCH) calls per custom hostname id, so tests can see the validation restart. */
+  const refreshes = new Map<string, number>();
+  const fallbackOf = (zone: FakeZone): FakeFallbackOrigin | null =>
+    fallbackOrigins.has(zone.id) ? (fallbackOrigins.get(zone.id) ?? null) : { origin: `saas.${zone.name}`, status: "active", errors: [] };
+
+  /** What the API returns for a hostname. The create answer (`fresh`) has no validation records yet, like the real API. */
+  const publicHostname = (h: FakeCustomHostname, fresh = false) => ({
+    id: h.id,
+    hostname: h.hostname,
+    status: h.status,
+    verification_errors: h.verification_errors,
+    created_at: h.created_at,
+    ownership_verification: h.ownership_verification,
+    ownership_verification_http: { http_url: `http://${h.hostname}/.well-known/cf-custom-hostname-challenge/${h.id}`, http_body: h.ownership_verification.value },
+    ssl: {
+      id: h.ssl.id,
+      status: h.ssl.status,
+      method: h.ssl.method,
+      type: h.ssl.type,
+      certificate_authority: "google",
+      validation_errors: h.ssl.validation_errors,
+      validation_records: fresh ? [] : h.ssl.validation_records,
+      dcv_delegation_records: fresh ? [] : h.ssl.dcv_delegation_records,
+    },
+  });
+
+  /** Fill the records Cloudflare generates asynchronously: TXT tokens for `txt`, the HTTP token for `http`. */
+  const fillValidation = (h: FakeCustomHostname): void => {
+    if (h.ssl.validation_records.length > 0) return;
+    h.ssl.validation_records =
+      h.ssl.method === "txt"
+        ? [{ status: "pending", txt_name: `_acme-challenge.${h.hostname}`, txt_value: `acme-token-${h.id}` }]
+        : [{ status: "pending", http_url: `http://${h.hostname}/.well-known/pki-validation/${h.id}.txt`, http_body: `ca3-${h.id}` }];
+    if (h.ssl.method === "txt") h.ssl.dcv_delegation_records = [{ cname: `_acme-challenge.${h.hostname}`, cname_target: `${h.id}.dcv.cloudflare.com` }];
+  };
 
   const zoneBody = (z: FakeZone) => ({ id: z.id, name: z.name, status: z.status ?? "active", account: { id: FAKE_ACCOUNT } });
 
@@ -89,7 +189,7 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
         if (failure.times <= 0) continue;
         failure.times -= 1;
       }
-      return fail(failure.status, failure.message ?? "Forced failure");
+      return fail(failure.status, failure.message ?? "Forced failure", failure.code);
     }
 
     if (method === "GET" && path === "/user/tokens/verify") return ok({ id: "tok1", status: tokenStatus });
@@ -143,9 +243,90 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
       }
       if (method === "GET" && rest === "/dns_records") {
         const name = url.searchParams.get("name");
-        return ok(dnsRecords.filter((r) => r.zoneId === zone.id && (name === null || r.name === name)).map(({ id, type, name: n }) => ({ id, type, name: n })));
+        return ok(
+          dnsRecords
+            .filter((r) => r.zoneId === zone.id && (name === null || r.name === name))
+            .map(({ id, type, name: n, content, proxied }) => ({ id, type, name: n, ...(content === undefined ? {} : { content }), ...(proxied === undefined ? {} : { proxied }) })),
+        );
       }
-      if (method === "GET" && rest === "/workers/routes") return ok([]);
+      if (method === "GET" && rest === "/workers/routes") {
+        return ok(routes.filter((r) => r.zoneId === zone.id).map((r) => ({ id: r.id, pattern: r.pattern, script: r.script })));
+      }
+
+      // ---- Cloudflare for SaaS: fallback origin and custom hostnames (API codes: 1404 not enabled, 1406 duplicate, 1436 not found) ----
+      if (rest === "/custom_hostnames/fallback_origin") {
+        if (saasDisabled.has(zone.id)) return fail(403, "No quota has been allocated for this zone.", 1404);
+        if (method === "GET") {
+          const fb = fallbackOf(zone);
+          return fb ? ok({ origin: fb.origin, status: fb.status, errors: fb.errors, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" }) : fail(404, "No fallback origin is set.");
+        }
+        if (method === "PUT") {
+          const origin = (body as { origin: string }).origin;
+          fallbackOrigins.set(zone.id, { origin, status: "pending_deployment", errors: [] });
+          return ok({ origin, status: "pending_deployment", errors: [] });
+        }
+        if (method === "DELETE") {
+          fallbackOrigins.set(zone.id, null);
+          return ok({ id: "fallback" });
+        }
+      }
+      if (rest === "/custom_hostnames" || rest.startsWith("/custom_hostnames/")) {
+        if (saasDisabled.has(zone.id)) return fail(403, "No quota has been allocated for this zone.", 1404);
+        const idMatch = /^\/custom_hostnames\/([^/]+)$/.exec(rest);
+        if (rest === "/custom_hostnames" && method === "GET") {
+          const wanted = url.searchParams.get("hostname");
+          return ok([...customHostnames.values()].filter((h) => h.zoneId === zone.id && (wanted === null || h.hostname === wanted)).map((h) => publicHostname(h)));
+        }
+        if (rest === "/custom_hostnames" && method === "POST") {
+          const input = body as { hostname: string; ssl?: { method?: string; type?: string; cloudflare_branding?: boolean } };
+          if (input.hostname === zone.name) return fail(403, "Custom hostname matches the zone name.", 1403);
+          if ([...customHostnames.values()].some((h) => h.zoneId === zone.id && h.hostname === input.hostname)) return fail(409, "Duplicate custom hostname found.", 1406);
+          const id = `ch-${++sequence}`;
+          const method_ = input.ssl?.method ?? "http";
+          const created: FakeCustomHostname = {
+            id,
+            zoneId: zone.id,
+            hostname: input.hostname,
+            status: "pending",
+            verification_errors: ["custom hostname does not CNAME to this zone."],
+            created_at: "2026-11-27T10:00:00.000000Z",
+            ownership_verification: { type: "txt", name: `_cf-custom-hostname.${input.hostname}`, value: `own-${id}` },
+            ssl: {
+              id: `ssl-${id}`,
+              status: "initializing",
+              method: method_,
+              type: input.ssl?.type ?? "dv",
+              validation_errors: [],
+              validation_records: [],
+              dcv_delegation_records: [],
+            },
+          };
+          customHostnames.set(id, created);
+          // Like Cloudflare: the validation records are not in the POST answer, a later GET has them.
+          return ok(publicHostname(created, true));
+        }
+        if (idMatch) {
+          const found = customHostnames.get(decodeURIComponent(idMatch[1] as string));
+          if (!found || found.zoneId !== zone.id) return fail(404, "The custom hostname was not found.", 1436);
+          if (method === "GET") {
+            if (found.ssl.status === "initializing" && found.ssl.validation_records.length === 0) {
+              // The first read after creation: records are generated now.
+              found.ssl.status = "pending_validation";
+              fillValidation(found);
+            }
+            return ok(publicHostname(found));
+          }
+          if (method === "PATCH") {
+            refreshes.set(found.id, (refreshes.get(found.id) ?? 0) + 1);
+            if (found.status === "moved" || found.status === "deleted") found.status = "pending";
+            return ok(publicHostname(found));
+          }
+          if (method === "DELETE") {
+            customHostnames.delete(found.id);
+            return ok({ id: found.id });
+          }
+        }
+      }
     }
     return fail(404, `Unmocked Cloudflare call: ${method} ${path}`);
   });
@@ -163,9 +344,13 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
      * Use non-retryable statuses (400, 403, 409) unless the retry itself is under test.
      */
     failOn(method: string, path: string, status: number, message?: string, options: FailOptions = {}): void {
-      const failure: Failure = { status, message, when: options.when, times: options.times };
+      const failure: Failure = { status, message, when: options.when, times: options.times, code: options.code };
       const key = `${method} ${path}`;
       failures.set(key, options.when || options.times !== undefined ? [...(failures.get(key) ?? []), failure] : [failure]);
+    },
+    /** Remove the injected failure rule(s) of one call (so a later retry succeeds). */
+    clearFail(method: string, path: string): void {
+      failures.delete(`${method} ${path}`);
     },
     /** All Custom Domains currently attached. */
     workersDomains: (): FakeWorkersDomain[] => [...workersDomains.values()],
@@ -182,6 +367,58 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
       workersDomains.delete(id);
     },
     dnsRecordNames: (): string[] => dnsRecords.map((r) => r.name),
+    // ---- Cloudflare for SaaS controls ----
+    /** All custom hostnames, any zone. */
+    customHostnames: (): FakeCustomHostname[] => [...customHostnames.values()],
+    /** The custom hostname with this exact name (fails the test when there is none). */
+    customHostname(hostname: string): FakeCustomHostname {
+      const found = [...customHostnames.values()].find((h) => h.hostname === hostname);
+      if (!found) throw new Error(`no custom hostname ${hostname} in the fake`);
+      return found;
+    },
+    /** Change what Cloudflare reports for a hostname, e.g. `{ status: "moved" }` or `{ sslStatus: "validation_timed_out" }`. */
+    setCustomHostname(
+      hostname: string,
+      state: { status?: string; sslStatus?: string; verificationErrors?: string[]; validationErrors?: string[]; validationRecords?: FakeValidationRecord[]; method?: string },
+    ): FakeCustomHostname {
+      const h = this.customHostname(hostname);
+      if (state.status !== undefined) h.status = state.status;
+      if (state.sslStatus !== undefined) h.ssl.status = state.sslStatus;
+      if (state.verificationErrors !== undefined) h.verification_errors = state.verificationErrors;
+      if (state.validationErrors !== undefined) h.ssl.validation_errors = state.validationErrors.map((message) => ({ message }));
+      if (state.method !== undefined) h.ssl.method = state.method;
+      if (state.validationRecords !== undefined) h.ssl.validation_records = state.validationRecords;
+      return h;
+    },
+    /** The owner added the CNAME and Cloudflare validated everything. */
+    activateCustomHostname(hostname: string): void {
+      const h = this.customHostname(hostname);
+      h.status = "active";
+      h.verification_errors = [];
+      h.ssl.status = "active";
+      fillValidation(h);
+      h.ssl.validation_records = h.ssl.validation_records.map((r) => ({ ...r, status: "active" }));
+    },
+    /** How often validation was restarted (PATCH) for this hostname. */
+    refreshCount: (hostname: string): number => refreshes.get([...customHostnames.values()].find((h) => h.hostname === hostname)?.id ?? "") ?? 0,
+    /** Custom Hostnames not enabled for the zone: every custom hostname call answers 403 / 1404. */
+    disableCustomHostnames(zoneId: string): void {
+      saasDisabled.add(zoneId);
+    },
+    /** `null` removes the fallback origin; the default is `saas.<zone>` / active. */
+    setFallbackOrigin(zoneId: string, origin: string | null, status = "active", errors: string[] = []): void {
+      fallbackOrigins.set(zoneId, origin === null ? null : { origin, status, errors });
+    },
+    fallbackOriginOf: (zoneId: string): FakeFallbackOrigin | null => {
+      const zone = zones.find((z) => z.id === zoneId);
+      return zone ? fallbackOf(zone) : null;
+    },
+    addRoute(zoneId: string, pattern: string, script: string | null): void {
+      routes.push({ id: `route-${++sequence}`, zoneId, pattern, script });
+    },
+    addDnsRecord(input: { zoneId: string; name: string; type: string; content?: string; proxied?: boolean }): void {
+      dnsRecords.push({ id: `dns-${++sequence}`, ...input });
+    },
     removeZone(id: string): void {
       zones = zones.filter((z) => z.id !== id);
     },

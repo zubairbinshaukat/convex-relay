@@ -70,7 +70,9 @@ test("connect an external domain with the guide", async ({ page }) => {
   await page.getByRole("button", { name: "Connect your own domain" }).click();
   const add = page.getByRole("dialog", { name: "Connect your own domain" });
   await add.getByLabel("Your domain").fill("myapp.dev");
-  await add.getByRole("button", { name: "Add and open the guide" }).click();
+  await add.getByRole("button", { name: "Add domain" }).click();
+  // The host zone checklist runs right away (the demo host zone example.com is set up) and nothing is done for the owner.
+  await expect(page.getByRole("dialog").getByText("The host zone is ready")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Add an app on this domain" }).click();
 
   const drawer = page.getByRole("dialog", { name: "Add an app" });
@@ -95,9 +97,9 @@ test("connect an external domain with the guide", async ({ page }) => {
   await guide.getByRole("button", { name: "Next" }).click();
   await expect(guide.getByText("booking.proxy", { exact: true })).toBeVisible();
   await guide.getByLabel("I added this one").first().check();
-  await expect(guide.getByRole("img", { name: "1 of 3 added" })).toBeVisible();
+  await expect(guide.getByRole("img", { name: "1 of 1 added" })).toBeVisible();
   await guide.getByRole("button", { name: "Next" }).click();
-  await expect(guide.getByText("Not seen yet")).toHaveCount(3);
+  await expect(guide.getByText("Not seen yet")).toHaveCount(2); // the CNAME and the optional ownership record
   for (let i = 0; i < 7; i += 1) await guide.getByRole("button", { name: "Check now" }).click();
   await expect(guide.getByText("Everything is active.")).toBeVisible();
   await guide.getByRole("button", { name: "Next" }).click();
@@ -105,6 +107,39 @@ test("connect an external domain with the guide", async ({ page }) => {
   await expect(guide.getByText(/VITE_CONVEX_URL=https:\/\/booking\.proxy\.myapp\.dev/)).toBeVisible();
 });
 
+test("host zone checklist: an unprepared host zone shows its open items with the fix, and the exact steps", async ({ page }) => {
+  await page.goto("/?scenario=demo&latency=0&cert=2#domains");
+  await login(page);
+  await page.getByRole("button", { name: "Connect your own domain" }).click();
+  const add = page.getByRole("dialog", { name: "Connect your own domain" });
+  await add.getByLabel("Your domain").fill("shop-example.dev");
+  await add.getByLabel("Host zone").selectOption({ label: "example.net" });
+  await add.getByRole("button", { name: "Add domain" }).click();
+  const done = page.getByRole("dialog", { name: "shop-example.dev added" });
+  await expect(done.getByText("The host zone needs setup")).toBeVisible();
+  await expect(done.getByText(/press Enable\. Cloudflare asks for payment details/)).toBeVisible();
+  await done.getByText("Show the exact steps and values").click();
+  await expect(done.getByText("100::")).toBeVisible();
+  await expect(done.getByText("*.proxy.shop-example.dev/*").first()).toBeVisible();
+});
 
-
-
+test("an external app shows its DNS record with copy buttons, and deleting it lists what to remove at the provider", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
+  await page.goto("/?scenario=demo&latency=0&cert=2#routes");
+  await login(page);
+  const id = await page.evaluate(async () => {
+    const res = await fetch("/api/deployments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ domainId: "ext-demo", name: "quiz", target: "happy-animal-123", includeSite: false }) });
+    return ((await res.json()) as { routes: Array<{ id: string }> }).routes[0]!.id;
+  });
+  await page.evaluate((rid) => (location.hash = `#route/${rid}`), id);
+  const detail = page.getByRole("dialog", { name: "quiz.proxy.quizapp.example.org" });
+  const records = detail.getByRole("heading", { name: "DNS records for this address" }).locator("xpath=ancestor::section[1]");
+  await expect(records.getByText("Not seen yet").first()).toBeVisible();
+  await expect(records.getByText("quiz.proxy", { exact: true })).toBeVisible();
+  await expect(records.getByText("saas.example.com")).toBeVisible();
+  await detail.getByRole("button", { name: "Delete app…" }).click();
+  await page.getByRole("dialog").last().getByRole("button", { name: "Delete", exact: true }).click();
+  const reminder = page.getByRole("dialog", { name: "One more step at your DNS provider" });
+  await expect(reminder.getByText("_acme-challenge.quiz.proxy.quizapp.example.org")).toBeVisible();
+  await expect(reminder.getByText("quiz.proxy.quizapp.example.org").first()).toBeVisible();
+});

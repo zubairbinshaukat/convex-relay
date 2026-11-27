@@ -4,15 +4,15 @@ import { hasCode } from "../../api/client";
 import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
 import { useInvalidateRoutes } from "../../api/queries";
-import type { DnsRecord, RouteView } from "../../api/types";
+import type { RouteView } from "../../api/types";
 import { groupHostnames } from "../../lib/hostnames";
 import { S } from "../../strings";
 import { Button } from "../../ui/Button";
-import { CopyButton } from "../../ui/Copy";
 import { Dialog } from "../../ui/Dialog";
 import { ErrorMessage } from "../../ui/Errors";
 import { Callout } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
+import { showReminder } from "../../lib/reminders";
 import { RemoveHostnameDialog } from "./RemoveHostnameDialog";
 
 interface FailedRoute {
@@ -43,7 +43,6 @@ function failedRoutes(details: Record<string, unknown> | undefined): FailedRoute
 export function DeleteRouteDialog({ route, all, onClose, onDeleted }: { route: RouteView; all: RouteView[]; onClose: () => void; onDeleted?: () => void }) {
   const toast = useToast();
   const invalidate = useInvalidateRoutes();
-  const [reminder, setReminder] = useState<DnsRecord[] | null>(null);
   const [wholeApp, setWholeApp] = useState(false);
   const entries = groupHostnames(all.filter((r) => r.deploymentGroup === route.deploymentGroup));
   const entry = entries.find((e) => e.cloud.id === route.id || e.site?.id === route.id);
@@ -52,13 +51,12 @@ export function DeleteRouteDialog({ route, all, onClose, onDeleted }: { route: R
   const remove = useMutation({
     mutationFn: () => api.deployments.remove(route.deploymentGroup),
     onSuccess: async (result) => {
+      // The reminder is published first: deleting makes this very dialog (and the route page) go away.
+      if (result.reminder.length > 0) showReminder(result.reminder);
       await invalidate();
       toast({ title: S.routes.detail.deletedToast });
-      if (result.reminder && result.reminder.length > 0) setReminder(result.reminder);
-      else {
-        onClose();
-        onDeleted?.();
-      }
+      onClose();
+      onDeleted?.();
     },
     // Part of the app may be gone already: show the list as it is now.
     onError: () => void invalidate(),
@@ -76,34 +74,6 @@ export function DeleteRouteDialog({ route, all, onClose, onDeleted }: { route: R
         onDeleteApp={() => setWholeApp(true)}
         onRemoved={() => onDeleted?.()}
       />
-    );
-  }
-
-  if (reminder) {
-    return (
-      <Dialog
-        open
-        onClose={() => {
-          onClose();
-          onDeleted?.();
-        }}
-        title={S.routes.detail.externalReminderTitle}
-        footer={<Button variant="primary" onClick={() => { onClose(); onDeleted?.(); }}>{S.common.done}</Button>}
-      >
-        <p className="text-sm text-muted">{S.routes.detail.externalReminderBody}</p>
-        <ul className="mt-4 space-y-2">
-          {reminder.map((r) => (
-            <li key={r.id} className="rounded-xl border border-line bg-surface-2/60 p-3 text-sm">
-              <p className="font-semibold">{r.type}</p>
-              <p className="font-mono break-all">{r.name}</p>
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <p className="font-mono text-muted break-all">{r.value}</p>
-                <CopyButton text={r.name} />
-              </div>
-            </li>
-          ))}
-        </ul>
-      </Dialog>
     );
   }
 

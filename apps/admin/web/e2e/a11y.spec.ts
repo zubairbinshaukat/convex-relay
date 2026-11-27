@@ -42,7 +42,14 @@ for (const scheme of ["light", "dark"] as const) {
       await audit(page, section);
     }
     await page.evaluate(() => (location.hash = "#domains"));
-    await page.getByRole("button", { name: "See how the guide works" }).click();
+    await page.getByRole("button", { name: "Check the setup" }).first().click();
+    await expect(page.getByText("The host zone is ready")).toBeVisible();
+    await page.getByText("Show the exact steps and values").click();
+    await audit(page, "domains with the host zone checklist");
+    await page.getByRole("button", { name: "Connect your own domain" }).click();
+    await audit(page, "add external domain dialog");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Open the DNS guide" }).click();
     await audit(page, "guide step 1");
     await page.getByRole("tab", { name: "Spaceship" }).click();
     await audit(page, "guide provider tab");
@@ -55,6 +62,14 @@ for (const scheme of ["light", "dark"] as const) {
     await page.keyboard.press("Escape");
     await page.evaluate(() => (location.hash = "#route/rt-5"));
     await audit(page, "route detail while waiting");
+    // An external app: the DNS records card, with its status words and copy buttons.
+    const rid = await page.evaluate(async () => {
+      const res = await fetch("/api/deployments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ domainId: "ext-demo", name: "quiz", target: "happy-animal-123", includeSite: false }) });
+      return ((await res.json()) as { routes: Array<{ id: string }> }).routes[0]!.id;
+    });
+    await page.evaluate((id) => (location.hash = `#route/${id}`), rid);
+    await expect(page.getByRole("heading", { name: "DNS records for this address" })).toBeVisible();
+    await audit(page, "external route detail with the records card");
     await ctx.close();
   });
 

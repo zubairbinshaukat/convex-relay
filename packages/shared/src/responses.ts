@@ -12,11 +12,23 @@ import type {
   DeploymentListResponse,
   DeploymentPatchResponse,
   DeploymentCreateResponse,
+  DnsRecordDto,
+  DnsRecordsCard,
+  DnsReminderRecord,
   EchOffResponse,
   EnvLines,
   ErrorInfo,
   ExportDocument,
+  ExternalCheckInfo,
+  ExternalDomainCreateResponse,
+  ExternalDomainDeleteResponse,
+  ExternalDomainDto,
+  ExternalDomainListResponse,
   HealthResponse,
+  HostZoneSetupResponse,
+  SetupCheckDto,
+  SetupStep,
+  RouteDeleteResponse,
   HostnameAddResponse,
   HostnameRemoveResponse,
   ImportApplyResponse,
@@ -168,6 +180,74 @@ export const routeDtoSchema = z.object({
 export const apiWarningSchema = z.object({ code: z.string(), message: z.string() });
 export const envLinesSchema = z.object({ vite: z.string(), next: z.string(), generic: z.string() });
 
+// -- external domains (Mode B) ------------------------------------------------------------------
+
+export const dnsRecordSchema = z.object({
+  id: z.string(),
+  purpose: z.enum(["traffic", "cert", "ownership"]),
+  type: z.enum(["CNAME", "TXT"]),
+  name: z.string(),
+  value: z.string(),
+  status: z.enum(["pending", "verified", "error"]),
+  required: z.boolean(),
+  detail: z.string().nullable(),
+});
+export const dnsRecordsCardSchema = z.object({
+  hostname: z.string(),
+  domain: z.string(),
+  hostZoneName: z.string().nullable(),
+  fallbackOrigin: z.string().nullable(),
+  certificateMethod: z.string().nullable(),
+  hostnameStatus: z.string().nullable(),
+  sslStatus: z.string().nullable(),
+  errors: z.array(z.string()),
+  records: z.array(dnsRecordSchema),
+});
+export const dnsReminderRecordSchema = z.object({ type: z.enum(["CNAME", "TXT"]), name: z.string(), note: z.string() });
+
+export const externalDomainSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  proxyBase: z.string(),
+  hostZoneId: z.string(),
+  hostZoneName: z.string().nullable(),
+  routeCount: z.number(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export const externalDomainListResponseSchema = z.object({ domains: z.array(externalDomainSchema) });
+export const externalDomainCreateResponseSchema = z.object({ domain: externalDomainSchema });
+export const externalDomainDeleteResponseSchema = z.object({ deleted: z.literal(true), id: z.string(), name: z.string() });
+
+export const setupCheckSchema = z.object({
+  id: z.enum(["token_permission", "custom_hostnames_enabled", "fallback_origin", "fallback_record", "relay_route", "host_zone_ech"]),
+  label: z.string(),
+  state: z.enum(["pass", "fail", "warn", "unknown"]),
+  detail: z.string().nullable(),
+  fix: z.string().nullable(),
+  readme: z.string().nullable(),
+  required: z.boolean(),
+});
+export const setupStepSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  detail: z.string(),
+  values: z.array(z.object({ label: z.string(), value: z.string() })),
+});
+export const hostZoneSetupResponseSchema = z.object({
+  hostZoneId: z.string(),
+  hostZoneName: z.string(),
+  proxyBase: z.string(),
+  ready: z.boolean(),
+  checks: z.array(setupCheckSchema),
+  steps: z.array(setupStepSchema),
+  relayPattern: z.string(),
+  fallbackOrigin: z.string().nullable(),
+  checkedAt: z.string(),
+});
+
+// -- routes (continued) -------------------------------------------------------------------------
+
 export const routeListResponseSchema = z.object({ routes: z.array(routeDtoSchema) });
 export const routeDetailResponseSchema = z.object({
   route: routeDtoSchema,
@@ -175,16 +255,29 @@ export const routeDetailResponseSchema = z.object({
   siblings: z.array(routeDtoSchema),
   url: z.string(),
   env: envLinesSchema,
+  dnsRecords: dnsRecordsCardSchema.nullable(),
 });
 export const routePatchResponseSchema = z.object({ route: routeDtoSchema, note: z.string() });
-export const routeDeleteResponseSchema = z.object({ deleted: z.literal(true), id: z.string(), hostname: z.string() });
+export const routeDeleteResponseSchema = z.object({
+  deleted: z.literal(true),
+  id: z.string(),
+  hostname: z.string(),
+  reminder: z.array(dnsReminderRecordSchema),
+});
 
 export const checkItemSchema = z.object({
-  id: z.enum(["registered", "custom_domain", "relay", "ech"]),
+  id: z.enum(["registered", "custom_domain", "custom_hostname", "hostname_dns", "certificate", "relay", "ech"]),
   label: z.string(),
   state: z.enum(["pass", "fail", "warn", "skipped"]),
   detail: z.string().nullable(),
   checkedAt: z.string(),
+});
+export const externalCheckInfoSchema = z.object({
+  hostnameStatus: z.string().nullable(),
+  sslStatus: z.string().nullable(),
+  verificationErrors: z.array(z.string()),
+  sslErrors: z.array(z.string()),
+  refreshed: z.boolean(),
 });
 export const routeCheckResponseSchema = z.object({
   route: routeDtoSchema,
@@ -193,6 +286,8 @@ export const routeCheckResponseSchema = z.object({
   checkedAt: z.string(),
   echOn: z.boolean().nullable(),
   checks: z.array(checkItemSchema),
+  reminderDue: z.boolean(),
+  external: externalCheckInfoSchema.nullable(),
 });
 
 // -- deployments --------------------------------------------------------------------------------
@@ -247,6 +342,7 @@ export const hostnameRemoveResponseSchema = z.object({
   hostname: z.string(),
   routes: z.array(z.object({ id: z.string(), hostname: z.string(), kind: z.enum(["cloud", "site"]) })),
   primary: z.string().nullable(),
+  reminder: z.array(dnsReminderRecordSchema),
 });
 export const primaryPatchResponseSchema = z.object({
   group: z.string(),
@@ -284,6 +380,7 @@ export const deploymentDeleteResponseSchema = z.object({
   deleted: z.literal(true),
   group: z.string(),
   routes: z.array(deploymentDeleteRouteResultSchema),
+  reminder: z.array(dnsReminderRecordSchema),
 });
 
 // -- export / import ----------------------------------------------------------------------------
@@ -419,6 +516,18 @@ export type SchemaChecks = [
   Assert<Same<Out<typeof envLinesSchema>, EnvLines>>,
   Assert<Same<Out<typeof routeListResponseSchema>, RouteListResponse>>,
   Assert<Same<Out<typeof routeDetailResponseSchema>, RouteDetailResponse>>,
+  Assert<Same<Out<typeof dnsRecordSchema>, DnsRecordDto>>,
+  Assert<Same<Out<typeof dnsRecordsCardSchema>, DnsRecordsCard>>,
+  Assert<Same<Out<typeof dnsReminderRecordSchema>, DnsReminderRecord>>,
+  Assert<Same<Out<typeof externalDomainSchema>, ExternalDomainDto>>,
+  Assert<Same<Out<typeof externalDomainListResponseSchema>, ExternalDomainListResponse>>,
+  Assert<Same<Out<typeof externalDomainCreateResponseSchema>, ExternalDomainCreateResponse>>,
+  Assert<Same<Out<typeof externalDomainDeleteResponseSchema>, ExternalDomainDeleteResponse>>,
+  Assert<Same<Out<typeof setupCheckSchema>, SetupCheckDto>>,
+  Assert<Same<Out<typeof setupStepSchema>, SetupStep>>,
+  Assert<Same<Out<typeof hostZoneSetupResponseSchema>, HostZoneSetupResponse>>,
+  Assert<Same<Out<typeof externalCheckInfoSchema>, ExternalCheckInfo>>,
+  Assert<Same<Out<typeof routeDeleteResponseSchema>, RouteDeleteResponse>>,
   Assert<Same<Out<typeof routePatchResponseSchema>, RoutePatchResponse>>,
   Assert<Same<Out<typeof checkItemSchema>, CheckItem>>,
   Assert<Same<Out<typeof routeCheckResponseSchema>, RouteCheckResponse>>,

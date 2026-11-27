@@ -9,6 +9,7 @@ import { healthRoutes } from "./health.js";
 import { csrfGuard, requireSession, securityHeaders } from "./middleware.js";
 import { aliasRoutes } from "./deployments/aliases.js";
 import { deploymentRoutes } from "./deployments/create.js";
+import { externalDomainRoutes } from "./external/routes.js";
 import { groupRoutes } from "./deployments/groups.js";
 import { routeRoutes } from "./deployments/routes.js";
 import { probeRoutes } from "./probe.js";
@@ -35,6 +36,7 @@ export function createApp(overrides: Partial<Deps> = {}): Hono<AppEnv> {
 
   app.route("/api/auth", authRoutes);
   app.route("/api/zones", zoneRoutes);
+  app.route("/api/external-domains", externalDomainRoutes);
   app.route("/api/health", healthRoutes);
   app.route("/api/probe", probeRoutes);
   app.route("/api/audit", auditRoutes);

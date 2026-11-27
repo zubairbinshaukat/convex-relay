@@ -1,8 +1,9 @@
-import { isValidHostname, resolveProxyBase } from "@convex-relay/shared";
+import { resolveExternalDomain, resolveProxyBase } from "@convex-relay/shared";
 import { useMutation } from "@tanstack/react-query";
-import { BookOpen, Cloud, Globe, Plus, ShieldCheck, ShieldOff, Waypoints } from "lucide-react";
+import { Cloud, Globe, Plus, ShieldCheck, ShieldOff, Waypoints } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { ApiError, isConflict, isUnavailable } from "../../api/client";
+import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
 import { qk, useExternalDomains } from "../../api/queries";
 import type { ExternalDomain } from "../../api/types";
@@ -17,12 +18,13 @@ import { useToast } from "../../ui/Toast";
 import { cn } from "../../ui/cn";
 import { PageHeader, RequestPath } from "../../ui/visuals";
 const GuideModal = lazy(() => import("../guide/GuideModal").then((m) => ({ default: m.GuideModal })));
+import { HostZoneChecklist } from "../external/HostZoneChecklist";
 import { useZoneActions, useZoneList, type Zone } from "./hooks";
 import { useQueryClient } from "@tanstack/react-query";
 
 export function DomainsSection({ nav }: { nav: LocationApi }) {
   const { zones, isLoading, isError, error, refetch } = useZoneList();
-  const [guide, setGuide] = useState<string | null>(null);
+  const [guide, setGuide] = useState<ExternalDomain | null>(null);
 
   return (
     <div className="space-y-10">
@@ -178,7 +180,7 @@ function ZoneCard({ zone }: { zone: Zone }) {
   );
 }
 
-function ExternalSection({ onGuide, nav }: { onGuide: (domain: string) => void; nav: LocationApi }) {
+function ExternalSection({ onGuide, nav }: { onGuide: (domain: ExternalDomain) => void; nav: LocationApi }) {
   const q = useExternalDomains();
   const [adding, setAdding] = useState(false);
   const unavailable = q.isError && isUnavailable(q.error);
@@ -194,83 +196,127 @@ function ExternalSection({ onGuide, nav }: { onGuide: (domain: string) => void; 
             <p className="max-w-xl text-sm text-muted">{e.help}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="primary" icon={<BookOpen aria-hidden className="size-4" />} onClick={() => onGuide("example.com")}>{e.previewGuide}</Button>
-          {!unavailable ? <Button icon={<Plus aria-hidden className="size-4" />} onClick={() => setAdding(true)}>{e.add}</Button> : null}
-        </div>
+        {!unavailable ? <Button variant="primary" icon={<Plus aria-hidden className="size-4" />} onClick={() => setAdding(true)}>{e.add}</Button> : null}
       </div>
 
       {q.isLoading ? <Card className="p-5"><Skeleton className="h-6 w-1/3" /></Card> : null}
       {unavailable ? (
         <FeatureUnavailable>
-          <p className="mt-2 font-semibold">{e.comingTitle}</p>
-          <p>{e.comingBody}</p>
+          <p className="mt-2 font-semibold">{e.unavailableTitle}</p>
+          <p>{e.unavailableBody}</p>
         </FeatureUnavailable>
       ) : q.isError ? (
         <ErrorMessage error={q.error} onRetry={() => void q.refetch()} />
       ) : null}
 
       {q.data && q.data.domains.length === 0 ? <p className="text-sm text-muted">{e.empty}</p> : null}
-      {q.data && q.data.hostZoneSetup?.some((h) => !h.fallbackOriginActive || !h.routePresent) ? (
-        <Callout tone="warn" title={e.setupTitle}>{e.setupBody}</Callout>
-      ) : null}
-      <ul className="grid gap-4 lg:grid-cols-2">
-        {q.data?.domains.map((d) => (
-          <li key={d.id}>
-            <Card className="space-y-2 p-5">
-              <h3 className="text-xl break-all">{d.name}</h3>
-              <p className="text-sm text-muted">{S.domains.routeCount(d.routeCount)} · {e.hostZone}: {d.hostZoneName}</p>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => nav.open({ type: "add", domainId: d.id })}>{e.addApp}</Button>
-                <Button size="sm" variant="ghost" onClick={() => onGuide(d.name)}>{e.seeGuide}</Button>
-              </div>
-            </Card>
-          </li>
-        ))}
+      <ul className="grid items-start gap-4 lg:grid-cols-2">
+        {q.data?.domains.map((d) => <ExternalCard key={d.id} domain={d} nav={nav} onGuide={onGuide} />)}
       </ul>
 
-      {adding ? <AddExternalDialog onClose={() => setAdding(false)} onAdded={(d) => { onGuide(d.name); }} nav={nav} /> : null}
+      {adding ? <AddExternalDialog onClose={() => setAdding(false)} onGuide={onGuide} nav={nav} /> : null}
     </section>
   );
 }
 
-function AddExternalDialog({ onClose, onAdded, nav }: { onClose: () => void; onAdded: (d: ExternalDomain) => void; nav: LocationApi }) {
+function ExternalCard({ domain: d, nav, onGuide }: { domain: ExternalDomain; nav: LocationApi; onGuide: (domain: ExternalDomain) => void }) {
+  const e = S.domains.external;
+  const [removing, setRemoving] = useState(false);
+  return (
+    <li>
+      <Card className="space-y-3 p-5" aria-label={d.name}>
+        <div>
+          <h3 className="text-xl break-all">{d.name}</h3>
+          <p className="text-sm text-muted">{S.domains.routeCount(d.routeCount)} · {e.hostZone}: {d.hostZoneName ?? "?"}</p>
+          <p className="text-sm text-muted break-all">{S.domains.proxyBasePreview(d.name, d.proxyBase)}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="primary" onClick={() => nav.open({ type: "add", domainId: d.id })}>{e.addApp}</Button>
+          <Button size="sm" onClick={() => onGuide(d)}>{e.seeGuide}</Button>
+          <Button size="sm" variant="ghost" aria-label={e.removeAria(d.name)} disabled={d.routeCount > 0} title={d.routeCount > 0 ? e.removeBlocked : undefined} onClick={() => setRemoving(true)}>{e.remove}</Button>
+        </div>
+        <HostZoneChecklist source={{ domainId: d.id }} heading={S.domains.setup.forDomain(d.name)} />
+      </Card>
+      {removing ? <RemoveExternalDialog domain={d} onClose={() => setRemoving(false)} /> : null}
+    </li>
+  );
+}
+
+function RemoveExternalDialog({ domain, onClose }: { domain: ExternalDomain; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const e = S.domains.external;
+  const remove = useMutation({
+    mutationFn: () => api.externalDomains.remove(domain.id),
+    onSuccess: async () => {
+      await Promise.all([qc.invalidateQueries({ queryKey: qk.externalDomains }), qc.invalidateQueries({ queryKey: ["audit"] })]);
+      toast({ title: e.removedToast(domain.name) });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={e.removeTitle(domain.name)}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={remove.isPending}>{S.common.cancel}</Button>
+          <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>{e.remove}</Button>
+        </>
+      }
+    >
+      <p className="text-sm">{e.removeBody}</p>
+      {remove.error ? <div className="mt-3"><ErrorMessage error={remove.error} /></div> : null}
+    </Dialog>
+  );
+}
+
+function AddExternalDialog({ onClose, onGuide, nav }: { onClose: () => void; onGuide: (d: ExternalDomain) => void; nav: LocationApi }) {
   const { usable } = useZoneList();
   const qc = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState("");
+  const [base, setBase] = useState("");
   const [hostZoneId, setHostZoneId] = useState("");
   const [added, setAdded] = useState<ExternalDomain | null>(null);
   const clean = name.trim().toLowerCase();
-  const valid = isValidHostname(clean);
   const host = hostZoneId || usable[0]?.id || "";
+  const hostName = usable.find((z) => z.id === host)?.name ?? "";
+  const resolved = resolveExternalDomain({ name: clean, proxyBase: base, hostZoneName: hostName || "host.invalid" });
   const e = S.domains.external;
+  // Typing is validated with the same rules as the server, but only after the first character, and never as an error while empty.
+  const problem = clean === "" ? null : resolved.ok ? null : resolved.reason;
+  const baseProblem = problem === "invalid_proxy_base" || problem === "outside_domain" ? problem : null;
+  const nameProblem = problem === "invalid_domain" || problem === "inside_host_zone" ? problem : null;
 
   const create = useMutation({
-    mutationFn: () => api.externalDomains.create({ name: clean, hostZoneId: host }),
+    mutationFn: () => api.externalDomains.create({ name: clean, hostZoneId: host, ...(base.trim() === "" ? {} : { proxyBase: base.trim().toLowerCase() }) }),
     onSuccess: async (r) => {
-      await qc.invalidateQueries({ queryKey: qk.externalDomains });
-      await qc.invalidateQueries({ queryKey: ["audit"] });
+      await Promise.all([qc.invalidateQueries({ queryKey: qk.externalDomains }), qc.invalidateQueries({ queryKey: ["audit"] })]);
       toast({ title: e.added(r.domain.name) });
       setAdded(r.domain);
     },
   });
+  const apiProblem = create.error instanceof ApiError ? e.errors[create.error.code] : undefined;
 
   if (added) {
     return (
-      <Dialog open onClose={onClose} title={e.added(added.name)} footer={<Button onClick={onClose}>{S.common.close}</Button>}>
+      <Dialog open onClose={onClose} size="lg" title={e.added(added.name)} footer={<Button onClick={onClose}>{S.common.close}</Button>}>
         <div className="space-y-4">
           <h3 className="text-xl">{e.nextTitle}</h3>
           <p className="text-sm text-muted">{e.nextBody}</p>
+          <HostZoneChecklist source={{ domainId: added.id }} autoRun heading={S.domains.setup.title} />
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => { onClose(); nav.open({ type: "add", domainId: added.id }); }}>{e.addApp}</Button>
-            <Button onClick={() => { onClose(); onAdded(added); }}>{e.seeGuide}</Button>
+            <Button onClick={() => { onClose(); onGuide(added); }}>{e.seeGuide}</Button>
           </div>
         </div>
       </Dialog>
     );
   }
 
+  const submittable = clean !== "" && resolved.ok && host !== "";
   return (
     <Dialog
       open
@@ -279,14 +325,18 @@ function AddExternalDialog({ onClose, onAdded, nav }: { onClose: () => void; onA
       footer={
         <>
           <Button onClick={onClose}>{S.common.cancel}</Button>
-          <Button variant="primary" loading={create.isPending} disabled={!valid || !host} onClick={() => create.mutate()}>{e.submit}</Button>
+          <Button variant="primary" loading={create.isPending} disabled={!submittable} onClick={() => create.mutate()}>{e.submit}</Button>
         </>
       }
     >
-      <form className="space-y-5" onSubmit={(ev) => { ev.preventDefault(); if (valid && host) create.mutate(); }}>
-        <Field label={e.nameLabel} hint={e.nameHint} error={clean && !valid ? S.routes.add.errors.invalid_label : undefined}>
+      <form className="space-y-5" onSubmit={(ev) => { ev.preventDefault(); if (submittable) create.mutate(); }}>
+        <Field label={e.nameLabel} hint={e.nameHint} error={nameProblem ? e.errors[nameProblem === "inside_host_zone" ? ERR.domainInHostZone : ERR.invalidDomain] : undefined}>
           {(p) => <Input {...p} data-autofocus placeholder="example.com" autoCapitalize="none" spellCheck={false} value={name} onChange={(ev) => setName(ev.target.value)} />}
         </Field>
+        <Field label={e.baseLabel} hint={e.baseHint(clean)} optional={S.common.optional} error={baseProblem ? e.errors[ERR.invalidProxyBase] : undefined}>
+          {(p) => <Input {...p} placeholder={`proxy.${clean || "example.com"}`} autoCapitalize="none" spellCheck={false} value={base} onChange={(ev) => setBase(ev.target.value)} />}
+        </Field>
+        <p className="rounded-xl bg-surface-2/60 px-3 py-2 text-sm text-muted">{e.baseRule}</p>
         {usable.length === 0 ? (
           <Callout tone="warn">{e.noHost}</Callout>
         ) : (
@@ -298,14 +348,9 @@ function AddExternalDialog({ onClose, onAdded, nav }: { onClose: () => void; onA
             )}
           </Field>
         )}
-        {create.error ? (isUnavailable(create.error) ? <FeatureUnavailable><p className="mt-2 font-semibold">{e.comingTitle}</p></FeatureUnavailable> : <ErrorMessage error={create.error} />) : null}
+        {create.error ? (isUnavailable(create.error) ? <FeatureUnavailable><p className="mt-2 font-semibold">{e.unavailableTitle}</p></FeatureUnavailable> : apiProblem ? <Callout tone="bad" urgent>{apiProblem}</Callout> : <ErrorMessage error={create.error} />) : null}
         <button type="submit" className="hidden" aria-hidden tabIndex={-1} />
       </form>
     </Dialog>
   );
 }
-
-
-
-
-

@@ -5,12 +5,32 @@ export type Resolve = (host: string) => Promise<Target | null>;
 export interface HandleOptions {
   /** When true, unknown hosts are passed to origin with `fetch(request)` (R6). */
   passthroughUnknown?: boolean;
+  /**
+   * Narrows `passthroughUnknown` to some hosts (Mode B with a catch-all Workers route on the host zone): only a host for which
+   * this returns true is passed through, every other unknown host answers 404 `unknown_host` (E18) instead of
+   * being sent to the host zone's placeholder origin. Ignored while `passthroughUnknown` is off.
+   */
+  passthroughHost?: (host: string) => boolean;
   /** Override the outbound fetch (tests, other runtimes). Defaults to global fetch. */
   fetch?: (request: Request) => Promise<Response>;
 }
 
 /** Reserved path answered by the relay itself, never forwarded (R4). */
 export const HEALTH_PATH = "/_relay/health";
+
+/**
+ * Paths Cloudflare itself answers for certificate and hostname validation of custom hostnames (Cloudflare for
+ * SaaS, Mode B). A Worker in front of the host zone must pass them through unmodified or certificates cannot be
+ * issued or renewed (https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/security/certificate-management/issue-and-validate/validate-certificates/troubleshooting/).
+ * The request goes to where it was addressed anyway, so this is not a way to reach another host.
+ */
+export const VALIDATION_PATH_PREFIXES = [
+  "/.well-known/pki-validation/",
+  "/.well-known/acme-challenge/",
+  "/.well-known/cf-custom-hostname-challenge/",
+] as const;
+
+export const isValidationPath = (pathname: string): boolean => VALIDATION_PATH_PREFIXES.some((p) => pathname.startsWith(p));
 
 function json(body: unknown, status: number): Response {
   const response = new Response(JSON.stringify(body), {
@@ -50,6 +70,9 @@ export async function handle(
   const url = new URL(request.url);
   const host = url.hostname;
 
+  // Certificate / hostname validation is answered by Cloudflare's edge, never by Convex (see VALIDATION_PATH_PREFIXES).
+  if (isValidationPath(url.pathname)) return doFetch(request);
+
   let target: Target | null;
   try {
     target = await resolve(host);
@@ -67,7 +90,7 @@ export async function handle(
   }
 
   if (validated === null) {
-    if (options.passthroughUnknown) return doFetch(request);
+    if (options.passthroughUnknown && (options.passthroughHost === undefined || options.passthroughHost(host))) return doFetch(request);
     return json({ error: "unknown_host" }, 404);
   }
 

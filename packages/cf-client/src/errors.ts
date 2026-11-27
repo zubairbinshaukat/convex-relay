@@ -13,6 +13,12 @@ export type CfErrorCode =
   | "cloudflare_unreachable"
   | "not_found"
   | "conflict"
+  /** 403 / API code 1404: Cloudflare for SaaS (Custom Hostnames) is not enabled for the zone. */
+  | "custom_hostnames_not_enabled"
+  /** 403 / API code 1405: the zone's custom hostname quota is used up. */
+  | "custom_hostnames_quota"
+  /** 400 / API codes 1407-1411, 1469: Cloudflare refuses this hostname itself. */
+  | "hostname_rejected"
   | "cloudflare_error"
   | "unexpected_response";
 
@@ -44,6 +50,11 @@ const HINTS: Record<CfErrorCode, (e: CfApiError) => string> = {
   cloudflare_unreachable: () => "Could not reach the Cloudflare API. Check connectivity and try again.",
   not_found: () => "Cloudflare does not know this resource. It may have been deleted already.",
   conflict: () => "Cloudflare reports that this resource (for example a DNS record or Custom Domain for the hostname) already exists.",
+  custom_hostnames_not_enabled: () =>
+    "Enable Custom Hostnames on the host zone first: Cloudflare dashboard > the zone > SSL/TLS > Custom Hostnames > Enable (Cloudflare asks for payment details; the first 100 hostnames are free).",
+  custom_hostnames_quota: () => "The host zone has used up its custom hostname quota. Delete hostnames you no longer use or raise the quota in Cloudflare.",
+  hostname_rejected: () =>
+    "Cloudflare does not accept this hostname for a custom hostname (for example example.com / example.net / example.org, reserved names, IP addresses or names that are too long). Use your real domain.",
   cloudflare_error: () => "Cloudflare rejected the request; see the message for details.",
   unexpected_response: () => "Cloudflare returned a response this client does not understand.",
 };

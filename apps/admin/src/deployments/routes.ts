@@ -20,9 +20,12 @@ import { ApiError } from "../errors.js";
 import { readJson, readQuery, validate } from "../http.js";
 import { nextTimestamp } from "../time.js";
 import { runRouteCheck } from "./check.js";
+import { buildDnsRecordsCard, reminderFor } from "../external/custom-hostname.js";
+import { readCustomHostname } from "../external/check.js";
+import { CfApiError } from "@convex-relay/cf-client";
 import { deleteRouteKv, kvWriteFailed, putRouteKv } from "./kv.js";
 import { deleteRouteResumable } from "./delete.js";
-import { dbError, kindOf, loadGroup, loadRoute, routeNotFound, ROUTE_SELECT, staleRoute, toDto, type RouteRow } from "./model.js";
+import { dbError, isExternal, kindOf, loadGroup, loadRoute, routeNotFound, ROUTE_SELECT, staleRoute, toDto, type RouteRow } from "./model.js";
 
 export const routeRoutes = new Hono<AppEnv>();
 
@@ -64,15 +67,35 @@ routeRoutes.get("/:id", async (c) => {
   if (!row) throw routeNotFound();
   const group = (await loadGroup(c.env.DB, row.deployment_group)).results;
   const hostnameOf = (kind: RouteKind) => group.find((r) => kindOf(r) === kind)?.hostname ?? null;
+  const dnsRecords = isExternal(row) ? await loadDnsRecords(c, row) : null;
   const body: RouteDetailResponse = {
     route: toDto(row),
     domain: { id: row.domain_id, name: row.domain_name, mode: row.domain_mode, proxyBase: row.proxy_base, enabled: row.domain_enabled === 1 },
     siblings: group.filter((r) => r.id !== row.id).map(toDto),
     url: `https://${row.hostname}`,
     env: buildEnvLines(hostnameOf("cloud"), hostnameOf("site")),
+    dnsRecords,
   };
   return c.json(body);
 });
+
+/**
+ * Mode B: the records card, live from Cloudflare (custom hostname + the host zone's fallback origin). A Cloudflare
+ * failure never fails the route detail: the card then carries the error and the CNAME with an unknown state.
+ */
+async function loadDnsRecords(c: Context<AppEnv>, row: RouteRow) {
+  const client = cf(c);
+  try {
+    const [host, fallback] = await Promise.all([
+      readCustomHostname(client, row),
+      row.host_zone_id === null ? Promise.resolve(null) : client.getFallbackOrigin(row.host_zone_id).catch(() => null),
+    ]);
+    return buildDnsRecordsCard({ row, host, fallbackOrigin: fallback?.origin ?? null });
+  } catch (error) {
+    const code = error instanceof ApiError ? error.code : error instanceof CfApiError ? error.code : "unknown";
+    return buildDnsRecordsCard({ row, host: null, fallbackOrigin: null, readError: `Cloudflare could not be read right now (${code}). Try again in a moment.` });
+  }
+}
 
 // ---------------------------------------------------------------------------
 // PATCH /api/routes/:id
@@ -256,11 +279,15 @@ routeRoutes.delete("/:id", async (c) => {
   }
 
   await auditBestEffort(db, { actor: session.username, action: "route.delete", subject: row.hostname, result: "ok", detail: `group=${row.deployment_group} kind=${row.kind}` });
-  const response: RouteDeleteResponse = { deleted: true, id, hostname: row.hostname };
+  const response: RouteDeleteResponse = { deleted: true, id, hostname: row.hostname, reminder: reminderFor([row]) };
   return c.json(response);
 });
 // ---------------------------------------------------------------------------
 // POST /api/routes/:id/check
 // ---------------------------------------------------------------------------
 
-routeRoutes.post("/:id/check", async (c) => c.json(await runRouteCheck(c, routeIdParam(c))));
+/** `?refresh=1` (the Re-check button) also restarts Cloudflare's validation of a pending Mode B hostname. */
+routeRoutes.post("/:id/check", async (c) => {
+  const refresh = ["1", "true"].includes(c.req.query("refresh") ?? "");
+  return c.json(await runRouteCheck(c, routeIdParam(c), { refresh }));
+});

@@ -348,7 +348,8 @@ describe("POST /api/deployments: validation and edge cases", () => {
     const cf = newFake();
     expect(await errorOf(await create(cf, { domainId: "nope" }))).toMatchObject({ code: "domain_not_found" });
     await insertDomain("ext", "ext.org", null, { mode: "external" });
-    expect(await errorOf(await create(cf, { domainId: "ext" }))).toMatchObject({ code: "domain_unsupported_mode" });
+    // External domains are supported now; one without a host zone is a misconfiguration (the Mode B flow is in external.test.ts).
+    expect(await errorOf(await create(cf, { domainId: "ext" }))).toMatchObject({ code: "domain_misconfigured" });
     await env.DB.prepare("UPDATE domains SET enabled = 0 WHERE id = ?1").bind(DOMAIN).run();
     expect(await errorOf(await create(cf))).toMatchObject({ code: "domain_disabled" });
     await insertDomain("nozone", "nozone.org", null);

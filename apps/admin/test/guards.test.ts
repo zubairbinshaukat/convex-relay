@@ -38,6 +38,12 @@ const ENDPOINTS: Endpoint[] = [
   { method: "POST", path: `/api/deployments/${GROUP}/hostnames`, body: { domainId: "nope", name: "alias" }, workStatus: 404 },
   { method: "DELETE", path: `/api/deployments/${GROUP}/hostnames/alias.proxy.a.org`, workStatus: 404 },
   { method: "PATCH", path: `/api/deployments/${GROUP}/primary`, body: { hostname: "alias.proxy.a.org", expectedUpdatedAt: "x" }, workStatus: 404 },
+  // M5: external domains (Mode B)
+  { method: "GET", path: "/api/external-domains" },
+  { method: "POST", path: "/api/external-domains", body: { name: "customer-example.dev", hostZoneId: Z1 }, workStatus: 404 },
+  { method: "DELETE", path: `/api/external-domains/${ROUTE}`, workStatus: 404 },
+  { method: "GET", path: `/api/external-domains/${ROUTE}/setup`, workStatus: 404 },
+  { method: "GET", path: `/api/external-domains/setup?hostZoneId=${Z1}&proxyBase=proxy.customer-example.dev`, workStatus: 404 },
   { method: "GET", path: "/api/export" },
   { method: "POST", path: "/api/import?dryRun=1", body: { version: 1, exportedAt: "2026-11-27T00:00:00.000Z", domains: [], deployments: [] } },
   { method: "POST", path: "/api/import", body: { version: 1, exportedAt: "2026-11-27T00:00:00.000Z", domains: [], deployments: [] } },

@@ -4,16 +4,17 @@ import type { Context } from "hono";
 import { auditBestEffort } from "../audit.js";
 import { cf, toApiError } from "../cloudflare.js";
 import type { AppEnv } from "../env.js";
-import { loadRoute, routeNotFound, toDto, type RouteRow } from "./model.js";
+import { runExternalCheck } from "../external/check.js";
+import { echZoneId, isExternal, loadRoute, routeNotFound, toDto, type RouteRow } from "./model.js";
 
 export const RELAY_CHECK_TIMEOUT_MS = 5000;
 const RELAY_HEALTH_PATH = "/_relay/health";
 const MAX_HEALTH_BODY = 4096;
 
 type DomainState = "present" | "absent";
-type RelayOutcome = "pass" | "unreachable" | "bad" | "skipped";
+export type RelayOutcome = "pass" | "unreachable" | "bad" | "skipped";
 
-const item = (id: CheckItem["id"], label: string, state: CheckItem["state"], detail: string | null, checkedAt: string): CheckItem => ({
+export const item = (id: CheckItem["id"], label: string, state: CheckItem["state"], detail: string | null, checkedAt: string): CheckItem => ({
   id,
   label,
   state,
@@ -46,7 +47,7 @@ async function checkDomain(client: CfClient, row: RouteRow, service: string): Pr
  * this admin created and is checked to lie inside its zone, so this is not a way to fetch arbitrary URLs.
  * A connection or TLS failure means the certificate is not ready yet.
  */
-async function checkRelay(fetchFn: typeof fetch, row: RouteRow): Promise<{ outcome: RelayOutcome; detail: string | null }> {
+export async function checkRelay(fetchFn: typeof fetch, row: RouteRow): Promise<{ outcome: RelayOutcome; detail: string | null }> {
   if (row.enabled !== 1) {
     return { outcome: "skipped", detail: "The route is disabled, so the relay answers unknown_host on purpose (E18)." };
   }
@@ -90,13 +91,19 @@ async function checkRelay(fetchFn: typeof fetch, row: RouteRow): Promise<{ outco
 }
 
 /** (iv) ECH of the zone (E10, E24): on is a warning, and failing to read it is not a failure either. */
-async function checkEch(client: CfClient, row: RouteRow): Promise<{ echOn: boolean | null; detail: string | null }> {
-  if (row.zone_id === null) return { echOn: null, detail: "This domain has no Cloudflare zone id." };
+export async function checkEch(client: CfClient, row: RouteRow): Promise<{ echOn: boolean | null; detail: string | null }> {
+  const zoneId = echZoneId(row);
+  if (zoneId === null) return { echOn: null, detail: "This domain has no Cloudflare zone id." };
   try {
-    const value = await client.getEch(row.zone_id);
-    return value === "on"
-      ? { echOn: true, detail: `ECH is on for ${row.domain_name}; browsers on ECH-blocking networks still cannot connect. Turn it off with POST /api/zones/${row.zone_id}/ech-off.` }
-      : { echOn: false, detail: null };
+    const value = await client.getEch(zoneId);
+    if (value !== "on") return { echOn: false, detail: null };
+    // Mode B: the customer's CNAME leads to the host zone, so browsers read the HTTPS record (with ech=) of ITS fallback origin.
+    return {
+      echOn: true,
+      detail: isExternal(row)
+        ? `ECH is on for the host zone ${row.host_zone_name ?? zoneId}; your CNAME leads there, so browsers on ECH-blocking networks still cannot connect. Turn it off with POST /api/zones/${zoneId}/ech-off.`
+        : `ECH is on for ${row.domain_name}; browsers on ECH-blocking networks still cannot connect. Turn it off with POST /api/zones/${zoneId}/ech-off.`,
+    };
   } catch (error) {
     return { echOn: null, detail: `Could not read the ECH setting (${error instanceof CfApiError ? error.code : "unknown"}).` };
   }
@@ -110,12 +117,47 @@ function derive(domain: DomainState, domainDetail: string | null, relay: { outco
   return { status: "error", detail: relay.detail };
 }
 
+/**
+ * Persist what a check found. The write never touches a disabled or still-provisioning route's status, and never
+ * bumps `updated_at` (the version owners edit against, E14); the guard lives in SQL so a concurrent PATCH cannot be
+ * overwritten. Returns the row as it is after the write.
+ */
+export async function persistCheck(c: Context<AppEnv>, row: RouteRow, status: RouteStatus, detail: string | null, checkedAt: string): Promise<RouteRow> {
+  const db = c.env.DB;
+  await db
+    .prepare(
+      `UPDATE routes SET last_checked_at = ?2,
+         status = CASE WHEN enabled = 0 OR status IN ('disabled', 'provisioning') THEN status ELSE ?3 END,
+         status_detail = CASE WHEN enabled = 0 OR status IN ('disabled', 'provisioning') THEN status_detail ELSE ?4 END
+       WHERE id = ?1`,
+    )
+    .bind(row.id, checkedAt, status, detail)
+    .run();
+  const updated = (await loadRoute(db, row.id)) ?? row;
+  if (updated.status !== row.status) {
+    await auditBestEffort(db, {
+      actor: c.get("session").username,
+      action: "route.check",
+      subject: row.hostname,
+      result: "ok",
+      detail: `status ${row.status} -> ${updated.status}`,
+    });
+  }
+  return updated;
+}
+
+export interface CheckOptions {
+  /** Mode B: restart Cloudflare's hostname validation (a no-change PATCH) while the hostname is still pending. */
+  refresh?: boolean;
+}
+
 /** POST /api/routes/:id/check: run the health checks and persist the result. */
-export async function runRouteCheck(c: Context<AppEnv>, id: string): Promise<RouteCheckResponse> {
+export async function runRouteCheck(c: Context<AppEnv>, id: string, options: CheckOptions = {}): Promise<RouteCheckResponse> {
   const db = c.env.DB;
   const row = await loadRoute(db, id);
   if (!row) throw routeNotFound();
   const client = cf(c);
+  if (isExternal(row)) return runExternalCheck(c, row, client, options);
   const fetchFn = c.get("deps").fetch;
 
   const [domain, relay, ech] = await Promise.all([
@@ -139,27 +181,6 @@ export async function runRouteCheck(c: Context<AppEnv>, id: string): Promise<Rou
     item("ech", "ECH is off for the zone", ech.echOn === null ? "warn" : ech.echOn ? "warn" : "pass", ech.detail, checkedAt),
   ];
 
-  // The write never touches a disabled or still-provisioning route's status, and never bumps `updated_at`
-  // (the version owners edit against, E14); the guard lives in SQL so a concurrent PATCH cannot be overwritten.
-  await db
-    .prepare(
-      `UPDATE routes SET last_checked_at = ?2,
-         status = CASE WHEN enabled = 0 OR status IN ('disabled', 'provisioning') THEN status ELSE ?3 END,
-         status_detail = CASE WHEN enabled = 0 OR status IN ('disabled', 'provisioning') THEN status_detail ELSE ?4 END
-       WHERE id = ?1`,
-    )
-    .bind(id, checkedAt, status, detail)
-    .run();
-
-  const updated = (await loadRoute(db, id)) ?? row;
-  if (updated.status !== row.status) {
-    await auditBestEffort(db, {
-      actor: c.get("session").username,
-      action: "route.check",
-      subject: row.hostname,
-      result: "ok",
-      detail: `status ${row.status} -> ${updated.status}`,
-    });
-  }
-  return { route: toDto(updated), status: toDto(updated).status, statusDetail: updated.status_detail, checkedAt, echOn: ech.echOn, checks };
+  const updated = await persistCheck(c, row, status, detail, checkedAt);
+  return { route: toDto(updated), status: toDto(updated).status, statusDetail: updated.status_detail, checkedAt, echOn: ech.echOn, checks, reminderDue: false, external: null };
 }

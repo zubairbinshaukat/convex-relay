@@ -131,7 +131,7 @@ describe("operations", () => {
       ok([]),
     );
     expect(await client.listDnsRecords({ zoneId: "z1", name: "quiz.proxy.example.org" })).toEqual([
-      { id: "r1", type: "CNAME", name: "quiz.proxy.example.org" },
+      { id: "r1", type: "CNAME", name: "quiz.proxy.example.org", content: "x.example.net", proxied: true },
     ]);
     const { url, init } = lastCall(fetchMock, 0);
     expect(url.pathname).toBe("/client/v4/zones/z1/dns_records");

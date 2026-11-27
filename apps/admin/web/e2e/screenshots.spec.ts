@@ -50,7 +50,7 @@ test("desktop (1280): sign in, apps, detail, add, domains, guide, activity, sett
   await page.evaluate(() => (location.hash = "#domains"));
   await page.waitForTimeout(500);
   await shot(page, "domains");
-  await page.getByRole("button", { name: "See how the guide works" }).click();
+  await page.getByRole("button", { name: "Open the DNS guide" }).click();
   await page.getByRole("tab", { name: "Namecheap" }).click();
   await page.waitForTimeout(300);
   await shot(page, "guide-providers");
@@ -77,7 +77,8 @@ test("guide with a real route: waiting, then live", async ({ browser }) => {
   await login(page);
   await page.getByRole("button", { name: "Connect your own domain" }).click();
   await page.getByRole("dialog").getByLabel("Your domain").fill("myapp.dev");
-  await page.getByRole("button", { name: "Add and open the guide" }).click();
+  await page.getByRole("button", { name: "Add domain" }).click();
+  await expect(page.getByRole("dialog").getByText("The host zone is ready")).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Add an app on this domain" }).click();
   const drawer = page.getByRole("dialog", { name: "Add an app" });
   await drawer.getByRole("button", { name: "Next" }).click();
@@ -130,7 +131,7 @@ test("first run, setup wizard and dark mode", async ({ browser }) => {
   await shot(page, "route-detail-dark");
   await page.keyboard.press("Escape");
   await page.evaluate(() => (location.hash = "#domains"));
-  await page.getByRole("button", { name: "See how the guide works" }).click();
+  await page.getByRole("button", { name: "Open the DNS guide" }).click();
   for (let i = 0; i < 2; i += 1) await page.getByRole("button", { name: "Next" }).click();
   await page.waitForTimeout(300);
   await shot(page, "guide-records-dark");
@@ -154,7 +155,7 @@ test("mobile (360)", async ({ browser }) => {
   await page.waitForTimeout(500);
   await shot(page, "domains-mobile");
   await noOverflow(page);
-  await page.getByRole("button", { name: "See how the guide works" }).click();
+  await page.getByRole("button", { name: "Open the DNS guide" }).click();
   for (let i = 0; i < 2; i += 1) await page.getByRole("button", { name: "Next" }).click();
   await page.waitForTimeout(300);
   await shot(page, "guide-records-mobile");
@@ -170,4 +171,56 @@ test("tablet (768)", async ({ browser }) => {
   await shot(page, "routes-tablet");
   await noOverflow(page);
   await ctx.close();
+});
+
+test("external domains (Mode B): checklist, add dialog, records card, reminder", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: "light", reducedMotion: "reduce" });
+  const page = await ctx.newPage();
+  await page.goto("/?scenario=demo&latency=0&cert=600#domains");
+  await login(page);
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Check the setup" }).first().click();
+  await expect(page.getByText("The host zone is ready")).toBeVisible();
+  await page.getByRole("heading", { name: "Domains managed elsewhere" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await shot(page, "external-domains");
+
+  // Adding a domain on a host zone that is not set up shows every open item with its fix.
+  await page.getByRole("button", { name: "Connect your own domain" }).click();
+  const add = page.getByRole("dialog", { name: "Connect your own domain" });
+  await add.getByLabel("Your domain").fill("shop-example.dev");
+  await add.getByLabel("Host zone").selectOption({ label: "example.net" });
+  await page.waitForTimeout(200);
+  await shot(page, "external-add-domain");
+  await add.getByRole("button", { name: "Add domain" }).click();
+  await expect(page.getByRole("dialog").getByText("The host zone needs setup")).toBeVisible();
+  await page.waitForTimeout(300);
+  await shot(page, "external-host-zone-setup");
+  await ctx.close();
+
+  // An app on the external domain: the DNS record to add (a fresh page, so no toast is left over).
+  const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: "light", reducedMotion: "reduce" });
+  const page2 = await ctx2.newPage();
+  await page2.goto("/?scenario=demo&latency=0&cert=600#routes");
+  await login(page2);
+  const id = await page2.evaluate(async () => {
+    const res = await fetch("/api/deployments", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ domainId: "ext-demo", name: "quiz", target: "happy-animal-123", includeSite: false }) });
+    return ((await res.json()) as { routes: Array<{ id: string }> }).routes[0]!.id;
+  });
+  await page2.evaluate((rid) => (location.hash = `#route/${rid}`), id);
+  await expect(page2.getByRole("heading", { name: "DNS records for this address" })).toBeVisible();
+  await page2.waitForTimeout(500);
+  await shot(page2, "external-route-detail");
+  await ctx2.close();
+
+  const mobile = await browser.newContext({ viewport: { width: 360, height: 760 }, deviceScaleFactor: 2, hasTouch: true, reducedMotion: "reduce" });
+  const m = await mobile.newPage();
+  await m.goto("/?scenario=demo&latency=0&cert=600#domains");
+  await login(m);
+  await m.getByRole("button", { name: "Check the setup" }).first().click();
+  await expect(m.getByText("The host zone is ready")).toBeVisible();
+  await m.waitForTimeout(300);
+  await noOverflow(m);
+  await shot(m, "external-domains-mobile");
+  await mobile.close();
 });

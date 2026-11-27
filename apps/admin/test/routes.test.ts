@@ -382,7 +382,7 @@ describe("DELETE /api/routes/:id", () => {
     const pair = await createPair(cookie, cf);
     const res = await remove(pair.cloud.id, cf);
     expect(res.status).toBe(200);
-    expect(await json(res)).toEqual({ deleted: true, id: pair.cloud.id, hostname: CLOUD });
+    expect(await json(res)).toEqual({ deleted: true, id: pair.cloud.id, hostname: CLOUD, reminder: [] });
     expect(await kvEntries()).toEqual({ [SITE]: KV_SITE });
     expect(cf.workersDomains().map((d) => d.hostname)).toEqual([SITE]);
     expect(await rows("SELECT id FROM routes")).toEqual([{ id: pair.site.id }]);

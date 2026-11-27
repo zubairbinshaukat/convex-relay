@@ -9,8 +9,8 @@
  * live responses with and the Worker's contract tests check the real handlers against. The mock also follows
  * the real rules that shape the UI: a route only leaves `pending_cert` when a check runs, `expectedUpdatedAt`
  * tokens are required for edits (409 `conflict`), error codes and details are the real ones.
- * Two things go beyond the real API because the real API does not have them yet (see api/types.ts):
- * external domains with DNS record cards, and `lastSeen` (E25, always `null` on the real server).
+ * One thing goes beyond the real API: `lastSeen` (E25, always `null` on the real server). External domains (Mode B)
+ * are simulated with a tiny Cloudflare for SaaS: checks advance the custom hostname from pending to active.
  *
  * Magic inputs for demos and tests:
  *   login: user `demo`, password `demo-password-123`, code `123456` or recovery code `ABCD-EFGH-JKLM-NPQR`
@@ -29,14 +29,20 @@ import {
   buildHostnamePair,
   convexUrls,
   deploymentCreateResponseSchema,
+  deploymentDeleteResponseSchema,
   deploymentDetailResponseSchema,
   deploymentListResponseSchema,
   deploymentPatchResponseSchema,
   auditListResponseSchema,
   echOffResponseSchema,
   exportDocumentSchema,
+  externalDomainCreateResponseSchema,
+  externalDomainDeleteResponseSchema,
+  externalDomainListResponseSchema,
   healthResponseSchema,
+  hostZoneSetupResponseSchema,
   hostnameAddResponseSchema,
+  hostnameRemoveResponseSchema,
   importApplyResponseSchema,
   importDocumentSchema,
   importDryRunResponseSchema,
@@ -48,7 +54,9 @@ import {
   parseExact,
   primaryPatchResponseSchema,
   probeResponseSchema,
+  resolveExternalDomain,
   routeCheckResponseSchema,
+  routeDetailResponseSchema,
   routePatchResponseSchema,
   setupFinishResponseSchema,
   setupStartResponseSchema,
@@ -61,6 +69,12 @@ import type {
   CheckItem,
   DeploymentDto,
   DeploymentHostnameDto,
+  DnsRecordDto,
+  DnsRecordsCard,
+  DnsReminderRecord,
+  ExternalDomainDto,
+  HostZoneSetupResponse,
+  SetupCheckDto,
   ImportItem,
   ImportResult,
   RouteDto,
@@ -69,16 +83,7 @@ import type {
 } from "@convex-relay/shared";
 import type { ZodType } from "zod";
 import { worstStatus } from "../lib/hostnames";
-import {
-  deploymentDeleteWireSchema,
-  externalDomainCreateSchema,
-  externalDomainListSchema,
-  hostnameRemoveWireSchema,
-  routeDetailWireSchema,
-  type DnsRecord,
-  type DnsRecordsCard,
-  type ExternalDomain,
-} from "../api/types";
+type ExternalDomain = ExternalDomainDto;
 
 export type Scenario = "demo" | "setup" | "fresh";
 
@@ -202,6 +207,7 @@ function seed(scenario: Scenario, nowMs: number): MockState {
     checkedMs: nowMs - 12 * 60_000,
     ...over,
   });
+  state.external = [{ id: "ext-demo", name: "quizapp.example.org", proxyBase: "proxy.quizapp.example.org", hostZoneId: hex(1), hostZoneName: "example.com", routeCount: 0, createdAt: iso(nowMs - 20 * hour), updatedAt: iso(nowMs - 20 * hour) }];
   state.routes = [
     // A storefront with two addresses: the primary one and an alias on a second domain.
     route(1, { hostname: "shop.proxy.example.com", kind: "cloud", target: "https://calm-otter-456.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
@@ -330,29 +336,61 @@ export function createMockServer(options: MockOptions = {}): MockServer {
   const externalFor = (route: { domainId: string }): ExternalDomain | undefined => state.external.find((d) => d.id === route.domainId);
   const zoneFor = (route: { domainId: string }): MockZone | undefined => state.zones.find((z) => z.domainId === route.domainId);
 
+  /**
+   * The simulated Cloudflare for SaaS state of an external route, advanced by checks (`polls`): the hostname is seen
+   * after 3 checks (the CNAME is "found"), the certificate is active after 5, and the relay answers after that.
+   */
+  function saasState(route: MockRoute) {
+    const p = route.polls;
+    return {
+      hostnameStatus: p >= 3 ? "active" : "pending",
+      sslStatus: p >= 5 ? "active" : p >= 3 ? "pending_issuance" : "pending_validation",
+      verificationErrors: p >= 3 ? [] : ["custom hostname does not CNAME to this zone."],
+    };
+  }
+
+  const hostZoneOf = (ext: ExternalDomain): MockZone | undefined => state.zones.find((z) => z.id === ext.hostZoneId);
+  /** Only the first demo zone has the one-time Cloudflare for SaaS setup done; the others show the checklist. */
+  const hostZoneReady = (zone: MockZone | undefined) => zone?.name === "example.com";
+
   function dnsCard(route: MockRoute): DnsRecordsCard | null {
     const ext = externalFor(route);
     if (!ext) return null;
-    const hostZone = ext.hostZoneName;
-    const p = route.polls;
-    const mk = (id: string, purpose: DnsRecord["purpose"], type: DnsRecord["type"], name: string, value: string, needed: number): DnsRecord => ({
-      id: `${route.id}-${id}`,
-      purpose,
-      type,
-      name,
-      value,
-      status: p >= needed ? "verified" : "pending",
-      detail: null,
-    });
+    const s = saasState(route);
+    const fallbackOrigin = `saas.${ext.hostZoneName}`;
+    const active = s.hostnameStatus === "active";
+    const records: DnsRecordDto[] = [
+      {
+        id: `${route.id}-cname`,
+        purpose: "traffic",
+        type: "CNAME",
+        name: route.hostname,
+        value: fallbackOrigin,
+        status: active ? "verified" : "pending",
+        required: true,
+        detail: s.verificationErrors[0] ?? null,
+      },
+      {
+        id: `${route.id}-ownership`,
+        purpose: "ownership",
+        type: "TXT",
+        name: `_cf-custom-hostname.${route.hostname}`,
+        value: "4f1f9d1b-6a0c-4d8e-9d73-0b1d5f7a2c11",
+        status: active ? "verified" : "pending",
+        required: false,
+        detail: "Optional. Only needed to verify the hostname before the CNAME is in place (zero-downtime moves). Not needed for a new hostname.",
+      },
+    ];
     return {
       hostname: route.hostname,
       domain: ext.name,
-      fallbackOrigin: `saas.${hostZone}`,
-      records: [
-        mk("traffic", "traffic", "CNAME", route.hostname, `saas.${hostZone}`, 3),
-        mk("ownership", "ownership", "TXT", `_cf-custom-hostname.${route.hostname}`, "4f1f9d1b-6a0c-4d8e-9d73-0b1d5f7a2c11", 4),
-        mk("cert", "cert", "TXT", `_acme-challenge.${route.hostname}`, "kQ3m8f0hZ2n7bV9xT1cR5yPaW6uLdE4sJgHoNiMvBqA", 5),
-      ],
+      hostZoneName: ext.hostZoneName,
+      fallbackOrigin,
+      certificateMethod: "http",
+      hostnameStatus: s.hostnameStatus,
+      sslStatus: s.sslStatus,
+      errors: s.verificationErrors,
+      records,
     };
   }
 
@@ -361,14 +399,13 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     if (route.pinned) return { status: route.pinned, detail: route.statusDetail };
     if (!route.enabled) return { status: "disabled", detail: route.statusDetail };
     if (externalFor(route)) {
-      const card = dnsCard(route)!;
-      if (!card.records.every((r) => r.status === "verified")) return { status: "pending_dns", detail: "Waiting for the DNS records to appear at your DNS provider." };
-      return route.polls >= 7 ? { status: "active", detail: null } : { status: "pending_cert", detail: null };
+      const s = saasState(route);
+      if (s.hostnameStatus !== "active") return { status: "pending_dns", detail: s.verificationErrors[0] ?? "Waiting for the CNAME at your DNS provider." };
+      return s.sslStatus === "active" ? { status: "active", detail: null } : { status: "pending_cert", detail: "The hostname is active; Cloudflare is issuing its certificate (usually a few minutes)." };
     }
     if (route.status === "pending_cert" && now() - route.provisionedAtMs < certMs) return { status: "pending_cert", detail: null };
     return { status: "active", detail: null };
   }
-
   const view = (route: MockRoute): RouteDto => ({
     id: route.id,
     hostname: route.hostname,
@@ -405,7 +442,8 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     const hostnames: DeploymentHostnameDto[] = clouds.map((cloud) => {
       const site = sites.get(partnerHost(cloud)) ?? null;
       if (site) paired.add(site.id);
-      const zone = zoneFor(cloud);
+      const ext = externalFor(cloud);
+      const zone = ext ? hostZoneOf(ext) : zoneFor(cloud);
       return {
         hostname: cloud.hostname,
         primary: cloud.isPrimary,
@@ -422,7 +460,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     const first = primary?.cloud ?? hostnames[0]?.cloud ?? null;
     const warnings: ApiWarning[] = hostnames
       .filter((h) => h.echOn === true)
-      .map((h) => ({ code: "ech_on", message: `ECH is on for ${h.domainName}. ${h.hostname} works, but some visitors may be blocked.` }));
+      .map((h) => ({ code: "ech_on", message: `ECH is on for ${externalFor(h.cloud) ? `the host zone ${externalFor(h.cloud)!.hostZoneName}` : h.domainName}. ${h.hostname} works, but some visitors may be blocked.` }));
     const seen = Object.fromEntries(clouds.map((c) => [c.hostname, c.lastSeenAt]));
     return {
       group,
@@ -451,9 +489,21 @@ export function createMockServer(options: MockOptions = {}): MockServer {
   function checkItems(route: MockRoute): CheckItem[] {
     const at = iso(route.checkedMs ?? now());
     const ext = externalFor(route);
-    const z = zoneFor(route);
+    const z = ext ? hostZoneOf(ext) : zoneFor(route);
     const s = route.status;
     const item = (id: CheckItem["id"], label: string, state: CheckItem["state"], detail: string | null): CheckItem => ({ id, label, state, detail, checkedAt: at });
+    if (ext) {
+      const saas = saasState(route);
+      const hostActive = saas.hostnameStatus === "active";
+      return [
+        item("registered", "Route is registered", "pass", null),
+        item("custom_hostname", "Custom hostname exists at Cloudflare", s === "error" ? "fail" : "pass", s === "error" ? route.statusDetail : null),
+        item("hostname_dns", "Cloudflare sees your CNAME", hostActive ? "pass" : "fail", hostActive ? null : (saas.verificationErrors[0] ?? null)),
+        item("certificate", "Certificate is active", saas.sslStatus === "active" ? "pass" : "fail", hostActive ? null : "The certificate is requested after Cloudflare sees your CNAME."),
+        item("relay", "Relay answers on the hostname", s === "active" ? "pass" : s === "disabled" ? "skipped" : "fail", s === "active" || s === "disabled" ? null : "Not tested yet: waiting for the CNAME and the certificate."),
+        item("ech", "ECH is off for the host zone", !z ? "warn" : z.ech === "off" ? "pass" : "warn", z?.ech === "on" ? `ECH is on for the host zone ${z.name}; your CNAME leads there. Turn it off with POST /api/zones/${z.id}/ech-off.` : null),
+      ];
+    }
     return [
       item("registered", "Registered in the admin database", "pass", null),
       item(
@@ -519,6 +569,9 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       if (!choice.zone.enabled) throw fail(409, "domain_disabled", "This domain is not enabled.", "Enable it under Domains first.");
       if (choice.zone.missing) throw fail(409, "domain_missing", "This zone is no longer in your Cloudflare account.", "Add the domain back to Cloudflare or choose another domain.");
     }
+    if (choice.kind === "external" && !hostZoneReady(hostZoneOf(choice.external))) {
+      throw fail(409, "host_zone_not_ready", "The host zone has no fallback origin yet, so custom hostnames cannot work.", "Finish the one-time host zone setup first: see the checklist on the Domains screen (README, \"External domains\").");
+    }
     const base = choice.kind === "zone" ? choice.zone.proxyBase : choice.external.proxyBase;
     const domainName = choice.kind === "zone" ? choice.zone.name : choice.external.name;
     const stableDomainId = choice.kind === "zone" ? choice.zone.domainId! : choice.external.id;
@@ -566,15 +619,23 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     });
     const created = [make(pair.cloud, "cloud"), ...(includeSite ? [make(pair.site, "site")] : [])];
     state.routes.push(...created);
+    const echZone = choice.kind === "zone" ? choice.zone : hostZoneOf(choice.external);
     const warnings: ApiWarning[] =
-      choice.kind === "zone" && choice.zone.ech === "on"
-        ? [{ code: "ech_on", message: `ECH is on for ${choice.zone.name}. ${pair.cloud} works, but some visitors may be blocked. Turn it off with POST /api/zones/${choice.zone.id}/ech-off.` }]
+      echZone && echZone.ech === "on"
+        ? [{ code: "ech_on", message: `ECH is on for ${choice.kind === "external" ? `the host zone ${echZone.name}` : echZone.name}. ${pair.cloud} works, but some visitors may be blocked. Turn it off with POST /api/zones/${echZone.id}/ech-off.` }]
         : [];
     return { created, warnings };
   }
 
-  function reminderFor(routes: MockRoute[]): DnsRecord[] {
-    return routes.flatMap((r) => dnsCard(r)?.records ?? []);
+  /** E15: records to remove at the provider; the same names the real server lists. */
+  function reminderFor(routes: MockRoute[]): DnsReminderRecord[] {
+    return routes
+      .filter((r) => externalFor(r))
+      .flatMap((r) => [
+        { type: "CNAME" as const, name: r.hostname, note: "Sends the hostname to Cloudflare. Delete it so the name stops pointing at the relay." },
+        { type: "TXT" as const, name: `_acme-challenge.${r.hostname}`, note: "Certificate validation. Only if you added one." },
+        { type: "TXT" as const, name: `_cf-custom-hostname.${r.hostname}`, note: "Hostname ownership. Only if you added one." },
+      ]);
   }
 
   const setPrimary = (group: MockRoute[], cloud: MockRoute) => {
@@ -677,7 +738,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
             { name: "Zone > Zone Settings > Edit", required: true, status: broken ? "missing" : "unverified", detail: broken ? "Cloudflare answered 403 when reading zone settings." : "Edit permissions cannot be proven without changing something." },
             { name: "Zone > DNS > Edit", required: true, status: "unverified", detail: null },
             { name: "Zone > Workers Routes > Edit", required: true, status: "unverified", detail: null },
-            { name: "Zone > SSL and Certificates > Edit", required: false, status: "unverified", detail: "Only needed for external domains." },
+            { name: "Zone > SSL and Certificates > Edit", required: state.external.length > 0, status: "unverified", detail: state.external.length > 0 ? "Read access works; edit access cannot be tested without changing something." : "Only needed for external domains; not checked until you add one." },
           ],
         },
       },
@@ -742,7 +803,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
 
   // -- routes ---------------------------------------------------------------
 
-  on("GET", "/api/routes/:id", true, routeDetailWireSchema, ({ params }) => {
+  on("GET", "/api/routes/:id", true, routeDetailResponseSchema, ({ params }) => {
     const r = find(params[0]!);
     const card = dnsCard(r);
     const group = groupRows(r.deploymentGroup);
@@ -753,11 +814,11 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       url: `https://${r.hostname}`,
       // Like the real server: the first main and the first `.site` route of the whole deployment.
       env: buildEnvLines(group.find((x) => x.kind === "cloud")?.hostname ?? null, group.find((x) => x.kind === "site")?.hostname ?? null),
-      ...(card ? { dnsRecords: card } : {}),
+      dnsRecords: card,
     };
   });
 
-  on("POST", "/api/routes/:id/check", true, routeCheckResponseSchema, ({ params }) => {
+  on("POST", "/api/routes/:id/check", true, routeCheckResponseSchema, ({ params, query }) => {
     const r = find(params[0]!);
     if (r.status !== "provisioning" && r.status !== "disabled") {
       r.polls += 1;
@@ -768,14 +829,18 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     }
     r.checkedMs = now();
     r.lastCheckedAt = iso(r.checkedMs);
-    const z = zoneFor(r);
+    const ext = externalFor(r);
+    const z = ext ? hostZoneOf(ext) : zoneFor(r);
+    const saas = ext ? saasState(r) : null;
     return {
       route: view(r),
       status: r.status,
       statusDetail: r.statusDetail,
       checkedAt: r.lastCheckedAt,
-      echOn: externalFor(r) || !z || z.missing ? null : z.ech === "on",
+      echOn: !z || z.missing ? null : z.ech === "on",
       checks: checkItems(r),
+      reminderDue: r.status === "pending_dns" && now() - Date.parse(r.createdAt) >= 24 * 3_600_000,
+      external: saas ? { hostnameStatus: saas.hostnameStatus, sslStatus: saas.sslStatus, verificationErrors: saas.verificationErrors, sslErrors: [], refreshed: query.get("refresh") === "1" && saas.hostnameStatus !== "active" } : null,
     };
   });
 
@@ -874,7 +939,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     };
   });
 
-  on("DELETE", "/api/deployments/:group", true, deploymentDeleteWireSchema, ({ params }) => {
+  on("DELETE", "/api/deployments/:group", true, deploymentDeleteResponseSchema, ({ params }) => {
     const rows = groupOrThrow(params[0]!);
     const results = rows.map((r) => ({ id: r.id, hostname: r.hostname, kind: r.kind, outcome: "deleted" as "deleted" | "error", stage: null as string | null, error: null as { code: string; message: string } | null }));
     if (failDelete) {
@@ -894,7 +959,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     const reminder = reminderFor(rows);
     state.routes = state.routes.filter((r) => r.deploymentGroup !== params[0]);
     log("deployment.delete", rows[0]!.hostname);
-    return { deleted: true, group: params[0], routes: results, ...(reminder.length ? { reminder } : {}) };
+    return { deleted: true, group: params[0], routes: results, reminder };
   });
 
   on("POST", "/api/deployments/:group/hostnames", true, hostnameAddResponseSchema, ({ params, body }) => {
@@ -912,7 +977,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     return new Reply(201, { group: params[0], hostname: dto, routes: created.map(view), warnings, note: PROPAGATION_NOTE });
   });
 
-  on("DELETE", "/api/deployments/:group/hostnames/:name", true, hostnameRemoveWireSchema, ({ params, body, query }) => {
+  on("DELETE", "/api/deployments/:group/hostnames/:name", true, hostnameRemoveResponseSchema, ({ params, body, query }) => {
     const group = groupOrThrow(params[0]!);
     const host = decodeURIComponent(params[1]!);
     const cloud = group.filter((r) => r.kind === "cloud");
@@ -932,7 +997,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     state.routes = state.routes.filter((r) => !doomed.includes(r));
     log("deployment.hostname_remove", host);
     const remaining = groupRows(params[0]!).filter((r) => r.kind === "cloud" && r.isPrimary)[0]?.hostname ?? null;
-    return { removed: true, group: params[0], hostname: host, routes: doomed.map((d) => ({ id: d.id, hostname: d.hostname, kind: d.kind })), primary: remaining, ...(reminder.length ? { reminder } : {}) };
+    return { removed: true, group: params[0], hostname: host, routes: doomed.map((d) => ({ id: d.id, hostname: d.hostname, kind: d.kind })), primary: remaining, reminder };
   });
 
   on("PATCH", "/api/deployments/:group/primary", true, primaryPatchResponseSchema, ({ params, body }) => {
@@ -949,32 +1014,108 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     return { group: params[0], primary: next.hostname, changed: true, updatedAt: t };
   });
 
-  // -- external domains (planned: not in the real API yet) -------------------
+  // -- external domains (Mode B) ---------------------------------------------
 
-  on("GET", "/api/external-domains", true, externalDomainListSchema, () => ({
-    domains: state.external.map((d) => ({ ...d, routeCount: state.routes.filter((r) => r.domainId === d.id && r.kind === "cloud").length })),
-    hostZoneSetup: state.zones.filter((z) => z.enabled && !z.missing).map((z) => ({ hostZoneId: z.id, fallbackOriginActive: z.name === "example.com", routePresent: z.name === "example.com" })),
-  }));
-  on("POST", "/api/external-domains", true, externalDomainCreateSchema, ({ body }) => {
-    const name = String(body.name ?? "").trim().toLowerCase();
-    if (!isValidHostname(name)) throw fail(400, "invalid_request", "name: Not a valid hostname.", "Type the domain only, like example.com.");
-    const zone = state.zones.find((z) => z.id === body.hostZoneId && z.enabled && !z.missing);
-    if (!zone) throw fail(400, "invalid_request", "hostZoneId: Pick one of your enabled Cloudflare domains.", "Enable a Cloudflare domain first.");
-    if (state.external.some((d) => d.name === name) || state.zones.some((z) => z.name === name)) throw fail(409, "domain_exists", `${name} is already added.`, "Open it in the list below.");
-    const domain: ExternalDomain = { id: nextId("ext"), name, hostZoneId: zone.id, hostZoneName: zone.name, proxyBase: `proxy.${name}`, routeCount: 0, createdAt: iso(now()) };
-    state.external.push(domain);
-    log("external_domain.create", name);
-    return { domain };
+  const externalDto = (d: ExternalDomain): ExternalDomain => ({ ...d, routeCount: state.routes.filter((r) => r.domainId === d.id).length });
+
+  /** The host zone checklist the real server computes from Cloudflare; here from the demo zones (see `hostZoneReady`). */
+  function hostZoneSetup(zone: MockZone, proxyBase: string): HostZoneSetupResponse {
+    const ready = hostZoneReady(zone);
+    const fallback = `saas.${zone.name}`;
+    const check = (id: SetupCheckDto["id"], label: string, state: SetupCheckDto["state"], detail: string | null, fix: string | null, step: number, required = true): SetupCheckDto => ({
+      id,
+      label,
+      state,
+      detail,
+      fix,
+      readme: `external-domains-step-${step}`,
+      required,
+    });
+    const checks: SetupCheckDto[] = [
+      check("token_permission", "API token may manage custom hostnames", "pass", "Cloudflare accepted the read test. Creating hostnames needs Edit; the first route you add confirms it.", null, 6),
+      ready
+        ? check("custom_hostnames_enabled", "Custom Hostnames is turned on", "pass", null, null, 1)
+        : check("custom_hostnames_enabled", "Custom Hostnames is turned on", "fail", "Cloudflare says no custom hostname quota is allocated to this zone, which is what a zone without Custom Hostnames answers.", `In the Cloudflare dashboard open ${zone.name} > SSL/TLS > Custom Hostnames and press Enable. Cloudflare asks for payment details; the first 100 hostnames are free.`, 1),
+      ready
+        ? check("fallback_origin", "Fallback origin is set and active", "pass", `Customers point their CNAME at ${fallback}.`, null, 3)
+        : check("fallback_origin", "Fallback origin is set and active", "unknown", "Could not read the fallback origin from Cloudflare (custom_hostnames_not_enabled).", "Turn on Custom Hostnames and fix the token permission first.", 3),
+      ready
+        ? check("fallback_record", "Placeholder DNS record is proxied", "pass", `AAAA ${fallback} is proxied.`, null, 2)
+        : check("fallback_record", "Placeholder DNS record is proxied", "unknown", "There is no fallback origin to look the record up for yet.", null, 2),
+      ready
+        ? check("relay_route", "Relay Worker receives custom hostname traffic", "pass", `*.${proxyBase}/* sends relay-check.${proxyBase} to relay.`, null, 4)
+        : check("relay_route", "Relay Worker receives custom hostname traffic", "fail", `No Workers route matches relay-check.${proxyBase}.`, `Add a Workers route *.${proxyBase}/* for the Worker relay on ${zone.name} (Workers & Pages > relay > Settings > Domains & Routes > Add > Route). Without it the hostnames reach Cloudflare but the relay never sees them.`, 4),
+      zone.ech === "off"
+        ? check("host_zone_ech", "ECH is off for the host zone", "pass", null, null, 5, false)
+        : check("host_zone_ech", "ECH is off for the host zone", "warn", `ECH is on for ${zone.name}. Your CNAME leads to ${fallback}, so browsers read ITS DNS answer and use ECH; networks that block ECH cut them off.`, `Press Turn off ECH for ${zone.name} on the Domains screen.`, 5, false),
+    ];
+    return {
+      hostZoneId: zone.id,
+      hostZoneName: zone.name,
+      proxyBase,
+      ready: checks.every((c) => !c.required || c.state === "pass"),
+      checks,
+      steps: [
+        { id: "enable", title: "Turn on Custom Hostnames for the host zone", detail: `Cloudflare dashboard > ${zone.name} > SSL/TLS > Custom Hostnames > Enable. Cloudflare asks for payment details even though the first 100 hostnames are free (extra ones cost $0.10 each; check the current price on Cloudflare's plans page).`, values: [] },
+        { id: "dns", title: "Add the placeholder DNS record", detail: `Cloudflare dashboard > ${zone.name} > DNS > Records > Add record. It points nowhere on purpose: the relay answers every request before it reaches an origin.`, values: [{ label: "Type", value: "AAAA" }, { label: "Name", value: "saas" }, { label: "IPv6 address", value: "100::" }, { label: "Proxy status", value: "Proxied (orange cloud)" }] },
+        { id: "fallback", title: "Set the fallback origin", detail: "SSL/TLS > Custom Hostnames > Fallback Origin. Wait until its status says Active (about a minute).", values: [{ label: "Fallback origin", value: fallback }] },
+        { id: "route", title: "Send custom hostname traffic to the relay", detail: `Workers & Pages > relay > Settings > Domains & Routes > Add > Route (or ${zone.name} > Workers Routes).`, values: [{ label: "Route", value: `*.${proxyBase}/*` }, { label: "Worker", value: "relay" }, { label: "Zone", value: zone.name }] },
+        { id: "ech", title: "Keep ECH off on the host zone", detail: `The CNAME you give your DNS provider leads to ${fallback}, so browsers read ITS DNS answer. Use Turn off ECH on the Domains screen.`, values: [] },
+        { id: "token", title: "Give the API token the SSL permission", detail: `Cloudflare dashboard > My Profile > API Tokens > edit the token > add Zone > SSL and Certificates > Edit, with ${zone.name} among the zone resources.`, values: [{ label: "Permission", value: "Zone > SSL and Certificates > Edit" }] },
+      ],
+      relayPattern: `*.${proxyBase}/*`,
+      fallbackOrigin: ready ? fallback : null,
+      checkedAt: iso(now()),
+    };
+  }
+
+  on("GET", "/api/external-domains", true, externalDomainListResponseSchema, () => ({ domains: state.external.map(externalDto) }));
+  on("GET", "/api/external-domains/setup", true, hostZoneSetupResponseSchema, ({ query }) => {
+    const zone = state.zones.find((z) => z.id === query.get("hostZoneId") && z.enabled && !z.missing);
+    const base = query.get("proxyBase") ?? "";
+    if (!zone) throw fail(404, "host_zone_not_found", "This Cloudflare zone is not set up in this panel.", "Enable the zone on the Domains screen first, then pick it as the host zone.");
+    if (!base) throw fail(400, "invalid_request", "proxyBase: Required", "Fix the query string and retry.");
+    return hostZoneSetup(zone, base);
   });
-  on("DELETE", "/api/external-domains/:id", true, okResponseSchema, ({ params }) => {
+  on("GET", "/api/external-domains/:id/setup", true, hostZoneSetupResponseSchema, ({ params }) => {
     const d = state.external.find((x) => x.id === params[0]);
-    if (!d) throw fail(404, "domain_not_found", "Domain not found.", "Reload the list.");
-    if (state.routes.some((r) => r.domainId === d.id)) throw fail(409, "domain_in_use", "This domain still has routes.", "Delete its routes first.");
+    const zone = d ? hostZoneOf(d) : undefined;
+    if (!d || !zone) throw fail(404, "external_domain_not_found", "No external domain with this id.", "Reload the list; it may have been removed.");
+    return hostZoneSetup(zone, d.proxyBase);
+  });
+  on("POST", "/api/external-domains", true, externalDomainCreateResponseSchema, ({ body }) => {
+    const zone = state.zones.find((z) => z.id === body.hostZoneId);
+    if (!zone) throw fail(404, "host_zone_not_found", "This Cloudflare zone is not set up in this panel.", "Enable the zone on the Domains screen first, then pick it as the host zone.");
+    if (!zone.enabled || zone.missing) throw fail(409, "host_zone_disabled", `${zone.name} is disabled.`, "Enable the zone on the Domains screen, then pick it as the host zone.");
+    const resolved = resolveExternalDomain({ name: String(body.name ?? ""), proxyBase: typeof body.proxyBase === "string" ? body.proxyBase : undefined, hostZoneName: zone.name });
+    if (!resolved.ok) {
+      const messages = {
+        invalid_domain: ["invalid_domain", "This is not a domain name the relay can use.", "Enter the domain you own at your DNS provider, for example example.com. Apps always live on a subdomain of it (quiz.proxy.example.com): a CNAME cannot be placed on the bare domain, so only subdomains are supported."],
+        invalid_proxy_base: ["invalid_proxy_base", "The proxy base is not a valid hostname.", "Use something like proxy.example.com."],
+        outside_domain: ["invalid_proxy_base", "The proxy base must be the domain itself or a name inside it.", "Use something like proxy.example.com."],
+        inside_host_zone: ["domain_in_host_zone", `This name is inside the host zone ${zone.name}, which is already a Cloudflare zone.`, `Enable ${zone.name} on the Domains screen and use it as a normal Cloudflare zone.`],
+      } as const;
+      const [code, message, hint] = messages[resolved.reason];
+      throw fail(400, code, message, hint);
+    }
+    if (state.external.some((d) => d.name === resolved.name) || state.zones.some((z) => z.name === resolved.name)) {
+      throw fail(409, "domain_name_taken", `${resolved.name} is already registered as a domain.`, "Remove the other entry first, or use another name.");
+    }
+    const t = stamp();
+    const domain: ExternalDomain = { id: nextId("ext"), name: resolved.name, hostZoneId: zone.id, hostZoneName: zone.name, proxyBase: resolved.proxyBase, routeCount: 0, createdAt: t, updatedAt: t };
+    state.external.push(domain);
+    log("external_domain.create", resolved.name);
+    return new Reply(201, { domain });
+  });
+  on("DELETE", "/api/external-domains/:id", true, externalDomainDeleteResponseSchema, ({ params }) => {
+    const d = state.external.find((x) => x.id === params[0]);
+    if (!d) throw fail(404, "external_domain_not_found", "No external domain with this id.", "Reload the list; it may have been removed.");
+    const n = state.routes.filter((r) => r.domainId === d.id).length;
+    if (n > 0) throw fail(409, "domain_has_routes", `${d.name} still has ${n} ${n === 1 ? "route" : "routes"}.`, "Delete its apps first (Routes screen), then remove the domain.", undefined, { routeCount: n });
     state.external = state.external.filter((x) => x !== d);
     log("external_domain.delete", d.name);
-    return { ok: true };
+    return { deleted: true, id: d.id, name: d.name };
   });
-
   on("GET", "/api/audit", true, auditListResponseSchema, ({ query }) => {
     const parsed = auditQuerySchema.safeParse(Object.fromEntries(query));
     if (!parsed.success) throw fail(400, "invalid_request", parsed.error.issues[0]?.message ?? "Invalid request.", "Fix the request and retry.");

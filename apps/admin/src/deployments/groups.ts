@@ -28,8 +28,9 @@ import { nextTimestamp } from "../time.js";
 import { deleteRouteResumable } from "./delete.js";
 import { deploymentNotFound, groupVersion, hostnameNotFound, pairRoutes, readEchByZone, splitGroups, staleDeployment, toDeploymentDto } from "./group-model.js";
 import { kvWriteFailed, putRouteKv } from "./kv.js";
-import { dbError, kindOf, loadGroup, ROUTE_SELECT, type RouteRow } from "./model.js";
+import { dbError, echZoneId, isExternal, kindOf, loadGroup, ROUTE_SELECT, type RouteRow } from "./model.js";
 import { switchPrimary } from "./primary.js";
+import { reminderFor } from "../external/custom-hostname.js";
 import { describeProbe } from "./provision.js";
 
 export const groupRoutes = new Hono<AppEnv>();
@@ -54,7 +55,7 @@ groupRoutes.get("/", async (c) => {
   const q = readQuery(c, deploymentListQuerySchema);
   const { results } = await c.env.DB.prepare(`${ROUTE_SELECT} ORDER BY r.created_at DESC, r.deployment_group, r.kind, r.hostname LIMIT ${MAX_LIST_ROWS}`).all<RouteRow>();
   // No deployments, nothing to read: the list also works before Cloudflare is configured (fresh install, local development).
-  const ech = q.ech && results.length > 0 ? await readEchByZone(cf(c), results.map((r) => r.zone_id)) : new Map<string, boolean | null>();
+  const ech = q.ech && results.length > 0 ? await readEchByZone(cf(c), results.map(echZoneId)) : new Map<string, boolean | null>();
   const body: DeploymentListResponse = { deployments: splitGroups(results).map((rows) => toDeploymentDto(rows, ech)) };
   return c.json(body);
 });
@@ -63,7 +64,7 @@ groupRoutes.get("/:groupId", async (c) => {
   const q = readQuery(c, deploymentListQuerySchema);
   const rows = (await loadGroup(c.env.DB, groupParam(c))).results;
   if (rows.length === 0) throw deploymentNotFound();
-  const ech = q.ech ? await readEchByZone(cf(c), rows.map((r) => r.zone_id)) : new Map<string, boolean | null>();
+  const ech = q.ech ? await readEchByZone(cf(c), rows.map(echZoneId)) : new Map<string, boolean | null>();
   const body: DeploymentDetailResponse = { deployment: toDeploymentDto(rows, ech) };
   return c.json(body);
 });
@@ -329,6 +330,6 @@ groupRoutes.delete("/:groupId", async (c) => {
     );
   }
   await auditBestEffort(db, { actor: session.username, action: "deployment.delete", subject: group, result: "ok", detail: `routes=${results.length} hostnames=${hostnames}` });
-  const response: DeploymentDeleteResponse = { deleted: true, group, routes: results };
+  const response: DeploymentDeleteResponse = { deleted: true, group, routes: results, reminder: reminderFor(rows) };
   return c.json(response);
 });

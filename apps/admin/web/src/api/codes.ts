@@ -32,6 +32,16 @@ export const ERR = {
   primaryRequired: "primary_required",
   invalidPrimary: "invalid_primary",
   deploymentDeleteIncomplete: "deployment_delete_incomplete",
+  // external domains (Mode B)
+  invalidDomain: "invalid_domain",
+  invalidProxyBase: "invalid_proxy_base",
+  domainInHostZone: "domain_in_host_zone",
+  domainNameTaken: "domain_name_taken",
+  domainHasRoutes: "domain_has_routes",
+  hostZoneNotReady: "host_zone_not_ready",
+  customHostnameExists: "custom_hostname_exists",
+  customHostnamesNotEnabled: "custom_hostnames_not_enabled",
+  hostnameRejected: "hostname_rejected",
   // something that existed is gone
   routeNotFound: "route_not_found",
   deploymentNotFound: "deployment_not_found",

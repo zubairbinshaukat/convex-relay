@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, BookOpen, ExternalLink, Hourglass, Info, MousePointerClick, RefreshCw, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { qk, useRouteDetail } from "../../api/queries";
-import type { DnsRecordsCard, RouteDetailView as RouteDetail } from "../../api/types";
-import { FIND_PROVIDER_STEPS, PROVIDERS, REMINDER_AFTER_MS, getProvider, publicDnsUrl, type Provider } from "../../guide/providers";
+import { fetchRouteDetail } from "../../api/loaders";
+import { qk, useHostZoneSetup, useRouteDetail } from "../../api/queries";
+import type { DnsRecordsCard, ExternalDomain, RouteDetailView as RouteDetail } from "../../api/types";
+import { FIND_PROVIDER_STEPS, PROVIDERS, getProvider, publicDnsUrl, type Provider } from "../../guide/providers";
 import { envLines, groupHostnames } from "../../lib/hostnames";
 import type { LocationApi } from "../../lib/location";
 import { readPref, writePref } from "../../lib/storage";
@@ -19,21 +20,26 @@ import { Tab, TabList, TabPanel, Tabs } from "../../ui/Tabs";
 import { Celebration, Monogram, MoreDetails, ProgressRing, Stepper } from "../../ui/visuals";
 import { RecordCheckList, RecordFormCard } from "./DnsRecordsCard";
 
-/** Example records used before a real app exists, so the whole flow can be previewed and reviewed. */
-export function previewCard(domain: string): DnsRecordsCard {
-  const host = `shop.proxy.${domain}`;
+/**
+ * Before an app exists the guide shows an EXAMPLE address on the real external domain: the CNAME target is the host
+ * zone's real fallback origin (from its setup status), nothing else is invented. `null` while the host zone has no
+ * fallback origin yet, because then there is no real target to show.
+ */
+export function previewCard(domain: ExternalDomain, fallbackOrigin: string | null): DnsRecordsCard | null {
+  if (fallbackOrigin === null) return null;
+  const host = `shop.${domain.proxyBase}`;
   return {
     hostname: host,
-    domain,
-    fallbackOrigin: "saas.your-host-zone.example",
-    records: [
-      { id: "p1", purpose: "traffic", type: "CNAME", name: host, value: "saas.your-host-zone.example", status: "pending" },
-      { id: "p2", purpose: "ownership", type: "TXT", name: `_cf-custom-hostname.${host}`, value: "00000000-0000-0000-0000-000000000000", status: "pending" },
-      { id: "p3", purpose: "cert", type: "TXT", name: `_acme-challenge.${host}`, value: "example-validation-code-shown-after-you-add-an-app", status: "pending" },
-    ],
+    domain: domain.name,
+    hostZoneName: domain.hostZoneName,
+    fallbackOrigin,
+    certificateMethod: "http",
+    hostnameStatus: null,
+    sslStatus: null,
+    errors: [],
+    records: [{ id: "preview-cname", purpose: "traffic", type: "CNAME", name: host, value: fallbackOrigin, status: "pending", required: true, detail: null }],
   };
 }
-
 /** Which screen of the guide the owner is on. Exported for tests. */
 export type GuideStep = 0 | 1 | 2 | 3 | 4;
 const LAST: GuideStep = 4;
@@ -45,7 +51,7 @@ const VERIFY_TONE = { verified: "ok", partial: "warn", generic: "neutral" } as c
  * page, add the records (drawn like the provider's form), watch them being found, then use the address.
  * Driven by a real route (`routeId`) or, before one exists, by example records.
  */
-export function GuideModal({ routeId, previewDomain, onClose, nav }: { routeId?: string | undefined; previewDomain?: string | undefined; onClose: () => void; nav?: LocationApi | undefined }) {
+export function GuideModal({ routeId, previewDomain, onClose, nav }: { routeId?: string | undefined; previewDomain?: ExternalDomain | undefined; onClose: () => void; nav?: LocationApi | undefined }) {
   const [step, setStep] = useState<GuideStep>(0);
   const [providerId, setProviderId] = useState<string>(() => readPref("guide.provider", "other"));
   const [activeRoute, setActiveRoute] = useState<string | undefined>(routeId);
@@ -57,8 +63,10 @@ export function GuideModal({ routeId, previewDomain, onClose, nav }: { routeId?:
   useEffect(() => setShortNames(provider.hostField !== "full"), [provider.hostField]);
   useEffect(() => writePref("guide.provider", providerId), [providerId]);
 
+  // Without a route the guide previews an example address on the real domain, with the real fallback origin.
+  const setup = useHostZoneSetup(!routeId && previewDomain ? { domainId: previewDomain.id } : null);
   const live = detail.data;
-  const card: DnsRecordsCard | null = live?.dnsRecords ?? (routeId ? null : previewCard(previewDomain ?? "example.com"));
+  const card: DnsRecordsCard | null = live?.dnsRecords ?? (routeId || !previewDomain ? null : previewCard(previewDomain, setup.data?.fallbackOrigin ?? null));
   const isPreview = !routeId;
   const title = live ? S.guide.forAddress(live.route.hostname) : S.guide.title;
   const total = S.guide.steps.length;
@@ -88,7 +96,7 @@ export function GuideModal({ routeId, previewDomain, onClose, nav }: { routeId?:
 
       {isPreview ? (
         step === 0 ? (
-          <Callout tone="info" className="mb-5" title={S.guide.preview.badge}>{S.guide.preview.body}</Callout>
+          <Callout tone="info" className="mb-5" title={S.guide.preview.badge}>{card ? S.guide.preview.body(card.hostname) : S.guide.preview.needsSetup}</Callout>
         ) : (
           <Pill tone="info" className="mb-4">{S.guide.preview.badge}</Pill>
         )
@@ -98,7 +106,7 @@ export function GuideModal({ routeId, previewDomain, onClose, nav }: { routeId?:
       {routeId && detail.isError ? <ErrorMessage error={detail.error} onRetry={() => void detail.refetch()} /> : null}
 
       <div key={step} className="anim-rise">
-        {step === 0 ? <StepProvider providerId={providerId} onPick={setProviderId} domain={card?.domain ?? previewDomain ?? ""} nav={nav} /> : null}
+        {step === 0 ? <StepProvider providerId={providerId} onPick={setProviderId} domain={card?.domain ?? previewDomain?.name ?? ""} nav={nav} /> : null}
         {step === 1 ? <StepOpenDns provider={provider} /> : null}
         {step === 2 && card ? (
           <StepRecords
@@ -113,7 +121,7 @@ export function GuideModal({ routeId, previewDomain, onClose, nav }: { routeId?:
         ) : null}
         {step === 3 && card ? <StepCheck card={card} detail={live} preview={isPreview} /> : null}
         {step === 4 ? <StepDone detail={live} nav={nav} onClose={onClose} /> : null}
-        {(step === 2 || step === 3) && !card && !detail.isLoading && !detail.isError ? <Callout tone="info">{S.common.notAvailableBody}</Callout> : null}
+        {(step === 2 || step === 3) && !card && !detail.isLoading && !detail.isError && !setup.isLoading ? <Callout tone="info">{isPreview ? S.guide.preview.needsSetup : S.common.notAvailableBody}</Callout> : null}
       </div>
     </Dialog>
   );
@@ -347,8 +355,10 @@ function StepRecords({
 }) {
   const g = S.guide.s2;
   const help = provider.hostField === "relative" ? g.hostRelative(provider.name) : provider.hostField === "full" ? g.hostFull(provider.name) : g.hostUnknown;
-  const count = card.records.filter((r) => added[r.id]).length;
-  const total = card.records.length;
+  const needed = card.records.filter((r) => r.required);
+  const optional = card.records.filter((r) => !r.required);
+  const count = needed.filter((r) => added[r.id]).length;
+  const total = needed.length;
   return (
     <section aria-labelledby="g3" className="space-y-5">
       <div className="flex items-start justify-between gap-4">
@@ -366,11 +376,22 @@ function StepRecords({
       </div>
       <p className="flex items-start gap-2 text-xs text-muted"><Info aria-hidden className="mt-0.5 size-3.5 shrink-0" />{g.drawingNote[provider.verification](provider.name)}</p>
       <ol className="space-y-5">
-        {card.records.map((r, i) => (
+        {needed.map((r, i) => (
           <RecordFormCard key={r.id} record={r} index={i} total={total} card={card} provider={provider} shortNames={shortNames} added={added[r.id] === true} onAdded={(v) => setAdded(r.id, v)} />
         ))}
       </ol>
       <p className="text-sm text-muted" aria-live="polite">{g.addedProgress(count, total)}. {g.addedHint}</p>
+      <p className="text-sm text-muted">{S.routes.detail.records.certMethod(card.certificateMethod)}</p>
+      {optional.length > 0 ? (
+        <MoreDetails summary={g.optionalTitle(optional.length)}>
+          <p className="mb-3 text-sm text-muted">{g.optionalBody}</p>
+          <ol className="space-y-5">
+            {optional.map((r, i) => (
+              <RecordFormCard key={r.id} record={r} index={i} total={optional.length} card={card} provider={provider} shortNames={shortNames} added={added[r.id] === true} onAdded={(v) => setAdded(r.id, v)} />
+            ))}
+          </ol>
+        </MoreDetails>
+      ) : null}
       <MoreDetails summary={g.goodToKnow}>
         <ul className="space-y-2 text-muted">
           <li>{g.ttlHint}</li>
@@ -407,14 +428,20 @@ function Stages({ states }: { states: [StageState, StageState, StageState] }) {
 
 function StepCheck({ card, detail, preview }: { card: DnsRecordsCard; detail: RouteDetail | undefined; preview: boolean }) {
   const qc = useQueryClient();
-  // The detail query runs the check itself (see `useRouteDetail`), so "check now" = read it again.
+  // "Check now" runs the whole read again AND asks Cloudflare to look again (it restarts its own waiting time).
   const check = useMutation({
-    mutationFn: () => qc.refetchQueries({ queryKey: qk.route(detail!.route.id), exact: true }),
+    mutationFn: async () => {
+      const fresh = await fetchRouteDetail(detail!.route.id, undefined, { refresh: true });
+      qc.setQueryData(qk.route(detail!.route.id), fresh);
+      await qc.invalidateQueries({ queryKey: qk.routes });
+    },
   });
-  const verified = card.records.filter((r) => r.status === "verified").length;
-  const total = card.records.length;
+  const needed = card.records.filter((r) => r.required);
+  const verified = needed.filter((r) => r.status === "verified").length;
+  const total = needed.length;
   const status = detail?.route.status;
-  const overdue = detail ? Date.now() - Date.parse(detail.route.createdAt) > REMINDER_AFTER_MS && status === "pending_dns" : false;
+  // E9: the server decides (24 hours without the records); it never gives up on its own side.
+  const overdue = detail?.check?.reminderDue === true && status === "pending_dns";
   const g = S.guide.s3;
   const active = status === "active";
   const summary = active ? g.active : verified === total ? (status === "pending_cert" ? g.waitingCert : g.allFound) : g.waitingRecords(verified, total);
@@ -454,6 +481,7 @@ function StepCheck({ card, detail, preview }: { card: DnsRecordsCard; detail: Ro
           <p className="mt-1">{g.expiryHint}</p>
         </Callout>
       ) : null}
+      {status === "pending_dns" && card.hostnameStatus === "moved" ? <Callout tone="warn">{g.cloudflareGaveUp}</Callout> : null}
       <RecordCheckList card={card} showStatus={!preview} />
       {!preview ? <p className="flex items-start gap-2 text-sm text-muted"><ExternalLink aria-hidden className="mt-0.5 size-4 shrink-0" />{g.publicDnsHint}</p> : null}
     </section>

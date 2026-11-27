@@ -166,7 +166,8 @@ const conflict = (item: ImportItem, code: string, message: string): void => {
 };
 
 function toCreatable(domain: DomainRow): CreatableDomain | null {
-  return domain.zone_id === null ? null : { ...domain, zoneId: domain.zone_id };
+  const zoneId = domain.mode === "external" ? domain.host_zone_id : domain.zone_id;
+  return zoneId === null ? null : { ...domain, zoneId };
 }
 
 interface PlanContext {
@@ -210,8 +211,8 @@ function classify(entries: Entry[], ctx: PlanContext, warnings: ApiWarning[]): P
       conflict(item, "domain_missing", `Domain ${host.domain} is not set up in this panel. Enable the zone on the Domains screen first.`);
       return plan;
     }
-    if (domain.mode !== "cloudflare") {
-      conflict(item, "domain_unsupported_mode", `${domain.name} is not a Cloudflare zone; only Cloudflare zones can host routes for now.`);
+    if (domain.mode !== "cloudflare" && domain.mode !== "external") {
+      conflict(item, "domain_unsupported_mode", `${domain.name} cannot host routes.`);
       return plan;
     }
     if (domain.enabled !== 1) {
@@ -220,7 +221,7 @@ function classify(entries: Entry[], ctx: PlanContext, warnings: ApiWarning[]): P
     }
     const creatable = toCreatable(domain);
     if (!creatable) {
-      conflict(item, "domain_misconfigured", `${domain.name} has no Cloudflare zone id.`);
+      conflict(item, "domain_misconfigured", `${domain.name} has no Cloudflare zone id${domain.mode === "external" ? " (host zone)" : ""}.`);
       return plan;
     }
     plan.domain = creatable;
@@ -328,6 +329,9 @@ async function checkCloudflare(c: Context<AppEnv>, creates: PlanEntry[], warning
       continue;
     }
     if (state !== "ok") continue;
+    // Mode B: the hostname is not in a zone of this account, so there is no DNS record to clash with; Cloudflare
+    // refuses a duplicate custom hostname when the create runs.
+    if (p.domain!.mode === "external") continue;
     try {
       const records = await client.listDnsRecords({ zoneId: p.domain!.zoneId, name: p.host.hostname });
       const clash = records.filter((r) => r.name.toLowerCase() === p.host.hostname);
@@ -368,7 +372,7 @@ transferRoutes.post("/import", async (c) => {
   const session = c.get("session");
 
   const [domainResult, routeResult] = await Promise.all([
-    db.prepare("SELECT id, name, mode, zone_id, proxy_base, enabled FROM domains").all<DomainRow>(),
+    db.prepare("SELECT id, name, mode, zone_id, host_zone_id, proxy_base, enabled FROM domains").all<DomainRow>(),
     db.prepare(`${ROUTE_SELECT} LIMIT ${MAX_ROWS}`).all<RouteRow>(),
   ]);
   const ctx: PlanContext = {

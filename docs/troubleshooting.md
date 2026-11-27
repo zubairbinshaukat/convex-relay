@@ -32,21 +32,38 @@ Start with **Settings → Environment check** in the dashboard: it names exactly
 | "Could not reach the server." | Your connection, or the admin Worker is down. Try again; check the Worker in the Cloudflare dashboard. |
 | "The server sent an answer this dashboard does not understand." | The dashboard and the admin Worker are different versions. Redeploy both from the same commit (`pnpm deploy:admin` builds both). |
 | "This changed somewhere else" | Someone (or another tab) saved first. Press reload, your edits stay in the form, apply them again. |
-| "Not available in this version yet" | The admin Worker you are connected to does not have that feature yet. Update it. |
+| "Not available in this version yet" | The admin Worker you are connected to does not have that feature yet (for example external domains on an older deploy). Redeploy it. |
 | Cloudflare permission error | Add the permission named in the message to the API token. |
 | Cloudflare "rate limited" | Wait a minute and retry. The admin already retries a few times with a delay. |
 
-## Domains managed elsewhere (planned feature)
+## Domains managed elsewhere (Cloudflare for SaaS)
 
-The setup guide in the dashboard has provider-specific steps. If records stay in *Not seen yet*:
+Setup of the host zone: see [README → External domains](../README.md#external-domains-domains-managed-elsewhere). Background and sources: [cloudflare-for-saas-notes.md](cloudflare-for-saas-notes.md).
 
-- Make sure you added them at the company that **manages DNS** for the domain (check the name servers with the guide's lookup link), not just where it was bought.
-- Look at the saved record. If it shows your domain twice (`shop.proxy.example.com.example.com`), you typed the full name where the short one was expected.
-- Copy values with the copy buttons; stray spaces break TXT records.
-- Certificate validation codes expire after some days (Cloudflare documents 7 to 14 depending on the certificate authority). If records were missing for a long time, delete the app and add it again to get fresh codes.
-- CAA records on your domain must allow Google Trust Services, Let's Encrypt or SSL.com.
-- Keep the records in place afterwards; the CNAME is what keeps the address pointed at the relay.
+**The host zone checklist (Domains → your external domain → Check the setup)**
 
+| Item fails | What it means and what to do |
+|---|---|
+| API token may manage custom hostnames | Cloudflare refused the request. Add **Zone → SSL and Certificates → Edit** to the token, with the host zone among its zone resources. |
+| Custom Hostnames is turned on | The zone answers "no custom hostname quota" (403, code 1404). Turn it on in SSL/TLS → Custom Hostnames → Enable (payment details are needed even for the free 100). |
+| Fallback origin is set and active | Set `saas.<host zone>` as the fallback origin and wait for **Active**. If it stays *pending deployment*, its DNS record is missing or not proxied. |
+| Placeholder DNS record is proxied | Add `AAAA saas 100::` and switch the Proxy status on (orange cloud). |
+| Relay Worker receives custom hostname traffic | Add the Workers route of step 4 for the relay. With only a bypass (no-Worker) route or a route to another Worker the relay never sees the requests. |
+| ECH is off for the host zone (warning) | Your CNAME leads to the host zone's fallback origin, so its ECH setting applies to your addresses. Turn it off on the Domains screen. |
+
+**An address is not working**
+
+1. Open the app. The *DNS records for this address* card shows each record with Cloudflare's verdict; *Cloudflare reports* lists its own error text.
+2. **Not seen yet** for the CNAME: it is at the wrong company, has a typo, or the name was typed twice (`quiz.proxy.customer.dev.customer.dev`: the provider wants the short name). Compare with the guide's *Check with public DNS* link. New records can take minutes; some providers take hours. Press *Re-check now*: it asks Cloudflare to look again instead of waiting for its own schedule.
+3. **moved**: Cloudflare gave up after 7 days without the CNAME, or the CNAME was removed or points elsewhere. Add the record, press *Re-check now* (restarts validation). After 7 more days a moved hostname is deleted at Cloudflare; the admin then shows an error and the address has to be deleted and created again.
+4. **Certificate pending for long**: check for CAA records at your DNS provider; they must allow Google Trust Services, Let's Encrypt or SSL.com. The certificate is validated over HTTP once the CNAME is in place, so the relay must let `/.well-known/pki-validation/*` through (it does).
+5. **Cloudflare error 1016 or 522 on the address**: ownership is not validated yet, or the fallback origin is not set, active and proxied, or no Workers route sends the hostname to the relay.
+6. **`404 unknown_host` from an external address**: the address is paused or less than 60 seconds old. If you use the catch-all `*/*` route, check `PASSTHROUGH_ZONE` on the relay.
+7. **Blocked**: Cloudflare blocked the hostname (usually flagged earlier). Only Cloudflare can lift it: email `abusereply@cloudflare.com` with the domain and why you own it.
+8. **Creating fails with "already a custom hostname"**: someone owns that hostname in the host zone; the admin never takes it over.
+9. **Cloudflare refuses the hostname**: it does not allow `example.com`, `example.net`, `example.org`, reserved names or IP addresses, and names over 64 characters need Cloudflare's branding (the admin sets that for you).
+
+**Deleting**: the admin removes the custom hostname and tells you which records to delete at your DNS provider. Leave the CNAME in place for as long as you want the address; removing it makes Cloudflare mark the hostname *moved*.
 ## Local development
 
 - **`wrangler dev` complains about the assets directory:** run `pnpm build:web` first.

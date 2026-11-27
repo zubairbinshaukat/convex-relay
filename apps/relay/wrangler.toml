@@ -9,6 +9,9 @@ preview_urls = false
 [vars]
 # "true" passes unknown hosts to origin instead of 404 (Mode B `*/*` routes only).
 PASSTHROUGH_UNKNOWN = "false"
+# Only with a catch-all route on the host zone (Mode B, see README "External domains"): the zone whose own
+# hostnames may pass through, e.g. "example.com". Unknown custom hostnames still answer 404 unknown_host.
+PASSTHROUGH_ZONE = ""
 
 [[kv_namespaces]]
 binding = "RELAY_ROUTES"

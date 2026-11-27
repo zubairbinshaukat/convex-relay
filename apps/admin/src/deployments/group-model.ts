@@ -10,7 +10,7 @@ import {
   type RouteStatus,
 } from "@convex-relay/shared";
 import { ApiError } from "../errors.js";
-import { kindOf, toDto, type RouteRow } from "./model.js";
+import { echZoneId, isExternal, kindOf, toDto, type RouteRow } from "./model.js";
 
 /*
  * A "deployment" is a `deployment_group`: one or more ALIASES, each a hostname pair (cloud route +
@@ -86,10 +86,10 @@ export async function readEchByZone(client: CfClient, zoneIds: Array<string | nu
   return result;
 }
 
-export function echWarning(domainName: string, zoneId: string | null): ApiWarning {
+export function echWarning(domainName: string, zoneId: string | null, hostZone = false): ApiWarning {
   return {
     code: "ech_on",
-    message: `ECH is on for ${domainName}; browsers on ECH-blocking networks cannot connect through this hostname.${zoneId === null ? "" : ` Turn it off with POST /api/zones/${zoneId}/ech-off.`}`,
+    message: `ECH is on for ${hostZone ? `the host zone ${domainName}` : domainName}; browsers on ECH-blocking networks cannot connect through this hostname${hostZone ? " (the CNAME at your DNS provider leads to the host zone, so its ECH setting applies)" : ""}.${zoneId === null ? "" : ` Turn it off with POST /api/zones/${zoneId}/ech-off.`}`,
   };
 }
 
@@ -122,7 +122,7 @@ export const hostnameNotFound = (hostname: string, candidates: string[]) =>
 /** Build the API view of one group. `ech` maps zone id to the ECH read for it (missing = not read). */
 export function toDeploymentDto(rows: RouteRow[], ech: Map<string, boolean | null> = new Map()): DeploymentDto {
   const { aliases, unpaired } = pairRoutes(rows);
-  const hostnames = aliases.map((a) => toHostnameDto(a, a.cloud.zone_id === null ? null : (ech.get(a.cloud.zone_id) ?? null)));
+  const hostnames = aliases.map((a) => toHostnameDto(a, echZoneId(a.cloud) === null ? null : (ech.get(echZoneId(a.cloud)!) ?? null)));
   const lead = aliases.find((a) => a.cloud.is_primary === 1) ?? aliases[0] ?? null;
   const leadSite = lead?.site ?? aliases.find((a) => a.site)?.site ?? unpaired[0] ?? null;
   const names = new Set(rows.map((r) => parseDeploymentInput(r.target_url)));
@@ -132,7 +132,7 @@ export function toDeploymentDto(rows: RouteRow[], ech: Map<string, boolean | nul
     const row = aliases[i]!.cloud;
     if (h.echOn === true && !warned.has(row.domain_id)) {
       warned.add(row.domain_id);
-      warnings.push(echWarning(row.domain_name, row.zone_id));
+      warnings.push(echWarning(isExternal(row) ? (row.host_zone_name ?? row.domain_name) : row.domain_name, echZoneId(row), isExternal(row)));
     }
   }
   const first = rows[0];

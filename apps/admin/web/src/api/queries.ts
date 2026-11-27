@@ -18,6 +18,7 @@ export const qk = {
   route: (id: string) => ["routes", id] as const,
   audit: (filters: { action: string; from: string; to: string }) => ["audit", filters] as const,
   externalDomains: ["external-domains"] as const,
+  hostZoneSetup: (key: string) => ["host-zone-setup", key] as const,
 };
 
 /** Reads are cached briefly so switching sections does not hammer the API ("no query storms"). */
@@ -132,6 +133,21 @@ export function useExternalDomains() {
   return useQuery({
     queryKey: qk.externalDomains,
     queryFn: ({ signal }) => api.externalDomains.list(signal),
+    staleTime: STALE.config,
+    retry: false,
+  });
+}
+
+/**
+ * The host zone checklist (PRD F4). It reads five things from Cloudflare, so it only runs when asked for (`enabled`),
+ * is cached for a minute and refreshed by the Check again button; it never polls.
+ */
+export function useHostZoneSetup(source: { domainId: string } | { hostZoneId: string; proxyBase: string } | null) {
+  const key = source === null ? "" : "domainId" in source ? `d:${source.domainId}` : `z:${source.hostZoneId}:${source.proxyBase}`;
+  return useQuery({
+    queryKey: qk.hostZoneSetup(key),
+    queryFn: ({ signal }) => (source !== null && "domainId" in source ? api.externalDomains.setup(source.domainId, signal) : api.externalDomains.setupFor((source as { hostZoneId: string }).hostZoneId, (source as { proxyBase: string }).proxyBase, signal)),
+    enabled: source !== null,
     staleTime: STALE.config,
     retry: false,
   });

@@ -2,9 +2,9 @@ import { CfApiError, type CfClient } from "@convex-relay/cf-client";
 import { toApiError } from "../cloudflare.js";
 import { ApiError } from "../errors.js";
 import { deleteRouteKv, kvWriteFailed } from "./kv.js";
-import { dbError, errorLabel, type RouteRow } from "./model.js";
+import { dbError, errorLabel, isExternal, type RouteRow } from "./model.js";
 
-export type DeleteStage = "kv" | "custom_domain" | "database";
+export type DeleteStage = "kv" | "custom_domain" | "custom_hostname" | "database";
 
 export interface DeleteContext {
   db: D1Database;
@@ -14,7 +14,7 @@ export interface DeleteContext {
   service: string;
 }
 
-export type DetachOutcome = { ok: true } | { ok: false; stage: "kv" | "custom_domain"; failure: ApiError };
+export type DetachOutcome = { ok: true } | { ok: false; stage: "kv" | "custom_domain" | "custom_hostname"; failure: ApiError };
 export type DeleteOutcome = { ok: true } | { ok: false; stage: DeleteStage; failure: ApiError; detail: string };
 
 /** A row created before its Custom Domain id was stored: find the attachment by hostname (must be on our relay Worker). */
@@ -36,6 +36,17 @@ export async function detachRoute(ctx: DeleteContext, row: RouteRow): Promise<De
     await deleteRouteKv(ctx.kv, row.hostname);
   } catch {
     return { ok: false, stage: "kv", failure: kvWriteFailed("The route was kept with status error. Send DELETE again to resume.") };
+  }
+  if (isExternal(row)) {
+    // Mode B: the Cloudflare resource is a custom hostname in the host zone. Deleting it also removes its certificates.
+    try {
+      if (row.host_zone_id === null) throw new ApiError(409, "domain_misconfigured", "The external domain has no host zone.", "Remove the domain and add it again.");
+      const cfId = row.cf_resource_id ?? (await ctx.client.findCustomHostname(row.host_zone_id, row.hostname))?.id ?? null;
+      if (cfId !== null) await ctx.client.deleteCustomHostname(row.host_zone_id, cfId);
+    } catch (error) {
+      if (!(error instanceof CfApiError && error.code === "not_found")) return { ok: false, stage: "custom_hostname", failure: asApiError(toApiError(error)) };
+    }
+    return { ok: true };
   }
   try {
     const cfId = row.cf_resource_id ?? (await findDomainId(ctx.client, row, ctx.service));

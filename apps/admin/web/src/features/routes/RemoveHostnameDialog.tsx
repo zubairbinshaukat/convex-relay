@@ -11,6 +11,7 @@ import { Dialog } from "../../ui/Dialog";
 import { ErrorMessage } from "../../ui/Errors";
 import { Callout } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
+import { showReminder } from "../../lib/reminders";
 
 const DAY = 24 * 3_600_000;
 
@@ -47,7 +48,9 @@ export function RemoveHostnameDialog({
 
   const remove = useMutation({
     mutationFn: () => api.deployments.removeHostname(group, entry.cloud.hostname, needsPrimary ? { newPrimary } : {}),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      // E15: records to remove at the external DNS provider, shown by the always-mounted ReminderHost.
+      if (result.reminder.length > 0) showReminder(result.reminder);
       await invalidate();
       toast({ title: S.hostnames.removedToast });
       onRemoved();

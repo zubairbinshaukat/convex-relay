@@ -2,13 +2,19 @@ import {
   auditListResponseSchema,
   authStatusSchema,
   deploymentCreateResponseSchema,
+  deploymentDeleteResponseSchema,
   deploymentDetailResponseSchema,
   deploymentListResponseSchema,
   deploymentPatchResponseSchema,
   echOffResponseSchema,
   exportDocumentSchema,
+  externalDomainCreateResponseSchema,
+  externalDomainDeleteResponseSchema,
+  externalDomainListResponseSchema,
   healthResponseSchema,
+  hostZoneSetupResponseSchema,
   hostnameAddResponseSchema,
+  hostnameRemoveResponseSchema,
   importResponseSchema,
   loginResponseSchema,
   meResponseSchema,
@@ -16,6 +22,7 @@ import {
   primaryPatchResponseSchema,
   probeResponseSchema,
   routeCheckResponseSchema,
+  routeDetailResponseSchema,
   routePatchResponseSchema,
   setupFinishResponseSchema,
   setupStartResponseSchema,
@@ -23,14 +30,7 @@ import {
   zonePatchResponseSchema,
 } from "@convex-relay/shared";
 import { request } from "./client";
-import {
-  deploymentDeleteWireSchema,
-  externalDomainCreateSchema,
-  externalDomainListSchema,
-  hostnameRemoveWireSchema,
-  routeDetailWireSchema,
-  type DeploymentCreateRequest,
-} from "./types";
+import type { DeploymentCreateRequest } from "./types";
 
 /** Every endpoint the dashboard calls, typed and Zod-parsed with the schemas of `@convex-relay/shared`. Nothing else in the app uses `fetch`. */
 export const api = {
@@ -62,13 +62,21 @@ export const api = {
   routes: {
     /** Route, its domain and its deployment's other routes. Does not change anything. */
     get: (id: string, signal?: AbortSignal) =>
-      request(`/api/routes/${encodeURIComponent(id)}`, { schema: routeDetailWireSchema, signal }),
+      request(`/api/routes/${encodeURIComponent(id)}`, { schema: routeDetailResponseSchema, signal }),
     /** Pause or resume one route (`enabled`). Changing the target or label of a whole deployment is `deployments.patch`. */
     patch: (id: string, body: { enabled: boolean; expectedUpdatedAt: string }) =>
       request(`/api/routes/${encodeURIComponent(id)}`, { method: "PATCH", body, schema: routePatchResponseSchema }),
-    /** Read-only against Cloudflare; the one call that moves a route from `pending_cert` to `active`. */
-    check: (id: string, signal?: AbortSignal) =>
-      request(`/api/routes/${encodeURIComponent(id)}/check`, { method: "POST", schema: routeCheckResponseSchema, signal }),
+    /**
+     * Read-only against Cloudflare; the one call that moves a route from `pending_cert` / `pending_dns` to `active`.
+     * `refresh` (the Re-check button) also asks Cloudflare to restart validating a pending external hostname.
+     */
+    check: (id: string, options: { signal?: AbortSignal | undefined; refresh?: boolean } = {}) =>
+      request(`/api/routes/${encodeURIComponent(id)}/check`, {
+        method: "POST",
+        query: { refresh: options.refresh ? 1 : undefined },
+        schema: routeCheckResponseSchema,
+        signal: options.signal,
+      }),
   },
 
   deployments: {
@@ -95,7 +103,7 @@ export const api = {
       }),
     /** Removes the deployment and all its routes. 502 `deployment_delete_incomplete` when some could not be removed; send it again. */
     remove: (groupId: string) =>
-      request(`/api/deployments/${encodeURIComponent(groupId)}`, { method: "DELETE", schema: deploymentDeleteWireSchema }),
+      request(`/api/deployments/${encodeURIComponent(groupId)}`, { method: "DELETE", schema: deploymentDeleteResponseSchema }),
     addHostname: (groupId: string, body: { domainId: string; name: string; includeSite?: boolean }) =>
       request(`/api/deployments/${encodeURIComponent(groupId)}/hostnames`, {
         method: "POST",
@@ -106,7 +114,7 @@ export const api = {
       request(`/api/deployments/${encodeURIComponent(groupId)}/hostnames/${encodeURIComponent(hostname)}`, {
         method: "DELETE",
         body,
-        schema: hostnameRemoveWireSchema,
+        schema: hostnameRemoveResponseSchema,
       }),
     setPrimary: (groupId: string, body: { hostname: string; expectedUpdatedAt: string }) =>
       request(`/api/deployments/${encodeURIComponent(groupId)}/primary`, {
@@ -116,13 +124,19 @@ export const api = {
       }),
   },
 
-  /** Planned (Mode B). Answers 404 `not_found` until the server has it: callers use `isUnavailable()`. */
+  /** External domains (Mode B, Cloudflare for SaaS). */
   externalDomains: {
-    list: (signal?: AbortSignal) => request("/api/external-domains", { schema: externalDomainListSchema, signal }),
-    create: (body: { name: string; hostZoneId: string }) =>
-      request("/api/external-domains", { method: "POST", body, schema: externalDomainCreateSchema }),
+    list: (signal?: AbortSignal) => request("/api/external-domains", { schema: externalDomainListResponseSchema, signal }),
+    create: (body: { name: string; hostZoneId: string; proxyBase?: string }) =>
+      request("/api/external-domains", { method: "POST", body, schema: externalDomainCreateResponseSchema }),
     remove: (id: string) =>
-      request(`/api/external-domains/${encodeURIComponent(id)}`, { method: "DELETE", schema: okResponseSchema }),
+      request(`/api/external-domains/${encodeURIComponent(id)}`, { method: "DELETE", schema: externalDomainDeleteResponseSchema }),
+    /** The host zone checklist of an existing external domain. Read-only; never changes anything at Cloudflare. */
+    setup: (id: string, signal?: AbortSignal) =>
+      request(`/api/external-domains/${encodeURIComponent(id)}/setup`, { schema: hostZoneSetupResponseSchema, signal }),
+    /** The same checklist before the domain exists (the Add form). */
+    setupFor: (hostZoneId: string, proxyBase: string, signal?: AbortSignal) =>
+      request("/api/external-domains/setup", { query: { hostZoneId, proxyBase }, schema: hostZoneSetupResponseSchema, signal }),
   },
 
   audit: (

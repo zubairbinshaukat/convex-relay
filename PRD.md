@@ -212,6 +212,22 @@ Each domain registered in the panel has a `mode`.
 
 \- No ECH record is published for external DNS, so ECH is never used.
 
+&#x20; \*\*Amended 27 Nov 2026 (wrong as written):\*\* the owner's CNAME to `saas.<host-zone>` makes resolvers return the HTTPS
+
+&#x20; record (with `ech=`) of the host zone's fallback origin while ECH is on for the host zone. E10/E24 therefore apply to the
+
+&#x20; \*\*host zone\*\*: setup checks and route checks read its ECH state and offer \*\*Turn off ECH\*\* for it.
+
+\- \*\*Amended 27 Nov 2026 (certificate validation):\*\* routes are created with `ssl: { method: "http", type: "dv" }`, not `txt`.
+
+&#x20; The owner then adds one CNAME; Cloudflare serves the validation token itself and renews automatically. TXT validation
+
+&#x20; records are only shown when Cloudflare returns them (`txt` method); the ownership TXT is optional pre-validation.
+
+&#x20; Cloudflare for SaaS needs payment details on file even for the 100 free hostnames; extra hostnames cost $0.10 each
+
+&#x20; (verify on the plans page). Details: `docs/cloudflare-for-saas-notes.md`.
+
 \- Delete: remove custom hostname; panel reminds owner to delete records at provider.
 
 
@@ -219,6 +235,18 @@ Each domain registered in the panel has a `mode`.
 \### 3.3 Relay routing for Mode B
 
 \- Preferred: Worker route pattern matching the external hostnames on the host zone.
+
+&#x20; \*\*Amended 27 Nov 2026:\*\* Cloudflare's own docs recommend `\*/\*` and also document per-hostname routes. Because `\*/\*`
+
+&#x20; also catches the host zone's own hostnames (and may take precedence over Custom Domains such as the admin), the one-time
+
+&#x20; setup recommends a narrow route per external domain base (`\*.<proxy-base>/\*` → relay), with the per-hostname pattern or
+
+&#x20; `\*/\*` as fallbacks. The relay passes `/.well-known/pki-validation/\*`, `/.well-known/acme-challenge/\*` and
+
+&#x20; `/.well-known/cf-custom-hostname-challenge/\*` through untouched (required for certificate issuance and renewal) and takes
+
+&#x20; `PASSTHROUGH\_ZONE` so that with `\*/\*` only the host zone's own hosts pass through.
 
 \- Fallback: route `\*/\*` on the host zone with \*\*passthrough\*\* for unknown hosts
 
@@ -375,6 +403,8 @@ The `.site` route can be skipped per deployment.
 | POST | `/api/external-domains` | Add Mode B domain |
 
 | DELETE | `/api/external-domains/:id` | Remove (only if no routes) |
+
+| GET | `/api/external-domains/:id/setup` | \*\*Added 27 Nov 2026.\*\* Host zone setup checklist (read-only), also `GET /api/external-domains/setup?hostZoneId=&proxyBase=` before the domain exists |
 
 | GET | `/api/routes` | List routes with cached status |
 
@@ -596,7 +626,7 @@ KV value per route: key = hostname, value = JSON
 
 | E8 | Certificate pending | Status `pending\_cert`, auto-poll every 15 s for 10 min, then every 5 min |
 
-| E9 | Mode B records not added | Status `pending\_dns`, per-record status, no timeout, reminder after 24 h |
+| E9 | Mode B records not added | Status `pending\_dns`, per-record status, no timeout, reminder after 24 h. \*\*Amended 27 Nov 2026:\*\* the admin never times out, but Cloudflare stops waiting after 7 days (hostname becomes `moved`, `deleted` 7 days later); a check restarts validation. |
 
 | E10 | ECH turned back on for a zone | All routes on that zone show `ECH on` warning; banner on home |
 
@@ -1033,6 +1063,10 @@ The answer must not contain `ech=`. Allow \~5 minutes.
 
 \### Step 9 (optional): External domains (Spaceship etc.)
 
+\*\*Amended 27 Nov 2026:\*\* the exact, current steps (fallback origin, enabling Custom Hostnames, relay route, ECH, token
+
+permission) are in README.md "External domains". The list below is the 2026-11-26 sketch.
+
 On your host zone (a Cloudflare domain):
 
 1\. DNS → Add record: AAAA, name `saas`, content `100::`, Proxied.
@@ -1115,7 +1149,7 @@ URLs, `CONVEX\_SITE\_URL`) to `https://<name>-site.proxy.<your-domain>`.
 
 | D3 | Repo visibility | Public, open source (MIT) |
 
-| D4 | External domains (Mode B) | After core (v1.1). Keep `domains.mode` column and provider interfaces in v1 so it plugs in without migration. |
+| D4 | External domains (Mode B) | After core (v1.1). Keep `domains.mode` column and provider interfaces in v1 so it plugs in without migration. Built in M5 (see `docs/cloudflare-for-saas-notes.md` for the doc-driven amendments). |
 
 | D5 | Users and roles | Single role (admin) in v1. Store `actor` username in audit log and add nullable `role` column on a `users` table later; do not build role UI now. |
 

@@ -29,21 +29,6 @@ export function RecordStatus({ status }: { status: DnsRecord["status"] }) {
   );
 }
 
-/** Compact read-only summary used in the route detail drawer: one line per record with its status. */
-export function DnsRecordsSummary({ card }: { card: Card }) {
-  return (
-    <ul className="space-y-2">
-      {card.records.map((r) => (
-        <li key={r.id} className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-1.5">
-          <span className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-xs font-bold">{r.type}</span>
-          <span className="text-sm font-semibold">{S.guide.s2.records[r.purpose].title}</span>
-          <span className="ml-auto"><RecordStatus status={r.status} /></span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /** One box of the drawn form: provider's own label above, a numbered callout, the value and a copy button. */
 function MockBox({ n, label, callout, hot, children, action, className }: { n: number; label: string; callout: string; hot?: boolean; children: ReactNode; action?: ReactNode; className?: string }) {
   return (
@@ -99,8 +84,12 @@ export function RecordFormCard({
       </div>
       <div className="space-y-4 p-4">
         <div>
-          <p className="font-semibold">{g.records[record.purpose].title}</p>
+          <p className="flex flex-wrap items-center gap-2 font-semibold">
+            {g.records[record.purpose].title}
+            <Pill tone={record.required ? "info" : "neutral"}>{record.required ? g.requiredLabel : g.optionalLabel}</Pill>
+          </p>
           <p className="text-sm text-muted">{g.records[record.purpose].plain}</p>
+          {record.detail && record.purpose !== "traffic" ? <p className="mt-1 text-sm text-muted">{record.detail}</p> : null}
         </div>
         <div className="grid grid-cols-2 gap-3">
           <MockBox n={1} label={f.type} callout={g.callouts.type} className="col-start-1 row-start-1">
@@ -146,8 +135,9 @@ export function RecordCheckList({ card, showStatus }: { card: Card; showStatus: 
           <li key={r.id} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 transition-colors", showStatus && r.status === "verified" && "bg-ok-bg/40")}>
             <span className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-xs font-bold">{r.type}</span>
             <span className="min-w-0 flex-1 basis-40">
-              <span className="block text-sm font-semibold">{S.guide.s2.records[r.purpose].title}</span>
+              <span className="block text-sm font-semibold">{S.guide.s2.records[r.purpose].title}{r.required ? "" : ` (${S.guide.s2.optionalLabel.toLowerCase()})`}</span>
               <span className="block font-mono text-xs break-all text-muted">{short}</span>
+              {showStatus && r.status !== "verified" && r.detail && r.purpose === "traffic" ? <span className="block text-xs text-muted">{r.detail}</span> : null}
             </span>
             {showStatus ? <RecordStatus status={r.status} /> : null}
             {showStatus ? (

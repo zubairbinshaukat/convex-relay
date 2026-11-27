@@ -52,6 +52,42 @@ export function defaultProxyBase(zoneName: string): string {
   return `proxy.${zoneName}`;
 }
 
+/** True for an IPv4 address written as a hostname (every label numeric); such names are never domains. */
+export function looksLikeIpAddress(hostname: string): boolean {
+  return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname);
+}
+
+/**
+ * Default proxy base for an external domain (Mode B): `proxy.<name>`, except that a name which already starts
+ * with `proxy.` is used as it is (the owner typed `proxy.example.com`, so apps go to `<app>.proxy.example.com`).
+ */
+export function defaultExternalProxyBase(domainName: string): string {
+  return domainName.startsWith("proxy.") ? domainName : `proxy.${domainName}`;
+}
+
+export type ExternalDomainResult =
+  | { ok: true; name: string; proxyBase: string }
+  | { ok: false; reason: "invalid_domain" | "invalid_proxy_base" | "outside_domain" | "inside_host_zone" };
+
+/**
+ * Validate an external domain (Mode B). Apps always live on a SUBDOMAIN of the base (`<app>.<base>`), because the
+ * owner's DNS provider cannot put the CNAME Cloudflare needs at the bare domain (a zone apex). `proxyBase` may be
+ * the domain itself or a name inside it; an empty one means the default. A domain inside the host zone is refused:
+ * it belongs to Mode A (a Cloudflare zone), and Cloudflare forbids custom hostnames that overlap the host zone.
+ */
+export function resolveExternalDomain(input: { name: string; proxyBase?: string | undefined; hostZoneName: string }): ExternalDomainResult {
+  const name = input.name.trim().toLowerCase();
+  if (!isValidHostname(name) || looksLikeIpAddress(name)) return { ok: false, reason: "invalid_domain" };
+  const host = input.hostZoneName.toLowerCase();
+  if (isHostnameWithinZone(name, host)) return { ok: false, reason: "inside_host_zone" };
+  const given = input.proxyBase?.trim().toLowerCase() ?? "";
+  const proxyBase = given === "" ? defaultExternalProxyBase(name) : given;
+  if (!isValidHostname(proxyBase)) return { ok: false, reason: "invalid_proxy_base" };
+  if (!isHostnameWithinZone(proxyBase, name)) return { ok: false, reason: "outside_domain" };
+  if (isHostnameWithinZone(proxyBase, host)) return { ok: false, reason: "inside_host_zone" };
+  return { ok: true, name, proxyBase };
+}
+
 export type ProxyBaseResult =
   | { ok: true; proxyBase: string }
   | { ok: false; reason: "invalid_hostname" | "outside_zone" };

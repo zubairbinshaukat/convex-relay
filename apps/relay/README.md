@@ -12,7 +12,8 @@ Requires Node 22+ (Wrangler requirement) and pnpm.
 | Name | Kind | Purpose |
 |---|---|---|
 | `RELAY_ROUTES` | KV binding | key = hostname, value = `{"target":"https://x.convex.cloud","v":1}` |
-| `PASSTHROUGH_UNKNOWN` | var | `"true"` passes unknown hosts to origin instead of returning 404 |
+| `PASSTHROUGH_UNKNOWN` | var | `"true"` passes unknown hosts to origin instead of returning 404 (only for a catch-all `*/*` route on the host zone, see the root README "External domains") |
+| `PASSTHROUGH_ZONE` | var | host zone name(s), comma separated. With `PASSTHROUGH_UNKNOWN=true` only hosts equal to or inside these zones pass through; an unknown or paused custom hostname still answers `404 unknown_host`. Empty = every unknown host passes |
 
 Targets are limited to `https://<name>.convex.cloud` and `https://<name>.convex.site`.
 Anything else in KV is ignored (treated as an unknown host).
@@ -73,6 +74,10 @@ and call `http://localhost:8787/`. Plain `curl` may show gzip bytes locally; use
   WebSocket upgrades. Upstream headers (including Convex CORS headers) are kept as is.
 - Passthrough responses (unknown host, passthrough on) are returned untouched, without `x-relay`.
 - `/_relay/health` is answered by the relay and never forwarded.
+- **Custom hostnames (external domains).** Requests for a customer-owned name arrive through a Workers route on the host zone; the relay
+  resolves them by their `Host` exactly like its own hostnames, so a KV key per custom hostname is all it needs. The paths
+  `/.well-known/pki-validation/*`, `/.well-known/acme-challenge/*` and `/.well-known/cf-custom-hostname-challenge/*` are passed to the edge
+  untouched for every host (Cloudflare requires this of a Worker in front of a SaaS zone, otherwise certificates cannot be issued or renewed).
 - Errors from the relay itself: `404 {"error":"unknown_host"}`, `502 resolve_failed`,
   `502 invalid_target`, `502 upstream_unreachable`.
 - The relay never logs request bodies or headers (it does not log at all).

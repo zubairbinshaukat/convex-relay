@@ -67,7 +67,7 @@ export const PROVIDERS: Provider[] = [
       "Pick your domain.",
       "Go to DNS records, then the Custom records area.",
       "Choose the record type you need (CNAME or TXT) from the list of suggested types, fill in its values, and press Add.",
-      "For the next record, use the \"Add record\" button and pick its type from the drop-down. Add the CNAME first, then the two TXT records shown on the next screen of this guide.",
+      "For the next record, use the \"Add record\" button and pick its type from the drop-down. Add the CNAME shown on the next screen of this guide. If that screen also lists a TXT record you need, add it the same way.",
     ],
     gotchas: [
       "A CNAME can only sit on a subdomain like shop.proxy.example.com, never on the bare domain itself. That is a general DNS rule; our addresses are always subdomains.",
@@ -90,7 +90,7 @@ export const PROVIDERS: Provider[] = [
       "Click Manage next to your domain, then open the Advanced DNS tab at the top.",
       "In the Host Records section, click Add New Record.",
       "Pick CNAME Record as the type. In Host type only the subdomain part, paste the target into Value, and leave TTL on Automatic (or choose the lowest option if you want changes to show up sooner).",
-      "Click Add New Record again and choose TXT Record for each of the two TXT records. Put the shortened name in Host and the long code in Value.",
+      "If the next screen lists a TXT record you need, click Add New Record again and choose TXT Record. Put the shortened name in Host and the long code in Value.",
       "Click the green Save All Changes (a tick icon) button after the last record. Nothing is stored until you do.",
     ],
     gotchas: [
@@ -119,7 +119,7 @@ export const PROVIDERS: Provider[] = [
       "Sign in to GoDaddy and open your Domain Portfolio.",
       "Open your domain's settings and go to DNS.",
       "Choose Add New Record, then pick CNAME from the Type menu. In Name enter only the part before your domain, put the target in Value, and save.",
-      "Add the two TXT records the same way: Add New Record, Type TXT, the shortened name in Name, the long code in Value, then save.",
+      "If the next screen lists a TXT record you need, add it the same way: Add New Record, Type TXT, the shortened name in Name, the long code in Value, then save.",
       "If GoDaddy asks you to confirm your identity (Domain Protection), complete that step and save again.",
     ],
     gotchas: [
@@ -147,7 +147,7 @@ export const PROVIDERS: Provider[] = [
       "Under your domain, click the DNS button. (The other way in: click Details next to the domain, then the edit icon beside DNS RECORDS.)",
       "Click Add Record.",
       "Choose CNAME as the Type. In Host type only the subdomain part, paste the target into Answer, leave TTL as it is, and click Add.",
-      "Repeat for the two TXT records: Type TXT, the shortened name in Host, the long code in Answer, then Add.",
+      "If the next screen lists a TXT record you need, repeat with Type TXT, the shortened name in Host, the long code in Answer, then Add.",
     ],
     gotchas: [
       "Host is just the subdomain part. Leave it empty only for the bare domain (not needed here).",
@@ -176,7 +176,7 @@ export const PROVIDERS: Provider[] = [
       "Sign in to hPanel (the Hostinger dashboard) and choose Domains in the left sidebar, then DNS. (Or: Domains, Manage next to the domain, then DNS / Nameservers.)",
       "Select your domain and open the DNS records tab.",
       "In the Manage DNS records box, choose the record Type, fill in Name, the value and TTL, and click Add Record.",
-      "Do this once for the CNAME and once for each of the two TXT records. \"Add more records\" lets you queue several before saving.",
+      "Do this once for the CNAME, and the same way for any TXT record the next screen lists. \"Add more records\" lets you queue several before saving.",
     ],
     gotchas: [
       "Name takes only the subdomain part (for shop.example.com you type shop). Use @ only for the bare domain.",
@@ -203,7 +203,7 @@ export const PROVIDERS: Provider[] = [
       "Click your domain, then DNS, then DNS Settings, and scroll to Custom Records.",
       "Click Add record. Squarespace asks for your password (or a two-step code) before it lets you continue.",
       "For the CNAME: choose CNAME as the Type, enter only the subdomain part in Name, paste the target into Data, and click Save.",
-      "For each TXT record: add a record, choose TXT, enter the shortened name in Name, paste the long code into Text, and click Save.",
+      "For a TXT record, if the next screen lists one you need: add a record, choose TXT, enter the shortened name in Name, paste the long code into Text, and click Save.",
     ],
     gotchas: [
       "Squarespace adds your domain to the Name box for you. Type only the part before it (use @ only for the bare domain; a CNAME cannot use @).",
@@ -233,7 +233,7 @@ export const PROVIDERS: Provider[] = [
       "In the left navigation choose Hosted zones, then click the name of your domain's zone.",
       "Click Create record. Keep the routing policy on Simple routing.",
       "Fill in Record name, choose the Record type (CNAME or TXT), put the target or text in Value, and set TTL. Create the CNAME first.",
-      "Repeat for the two TXT records, then click Create records.",
+      "Add any TXT record the next screen lists the same way, then click Create records.",
     ],
     gotchas: [
       "TXT values must be wrapped in double quotation marks, for example \"kQ3m8f0h...\". Route 53 expects that, unlike most other providers.",
@@ -261,7 +261,7 @@ export const PROVIDERS: Provider[] = [
       "Find who manages your domain's DNS (see \"How do I find out?\" below). That company's website is where you add the records, which may be different from the company you bought the domain from.",
       "Sign in there and look for a page called DNS, DNS records, Manage DNS, Zone editor or Advanced DNS for your domain.",
       "Add a new record. Choose CNAME as the type, enter the name and the target exactly as shown on the next screen of this guide, and save.",
-      "Add two more records of type TXT, one for each TXT record on the next screen. Paste the long text as the value.",
+      "If the next screen lists TXT records, add each one as a record of type TXT and paste the long text as the value.",
       "Come back here and press Check. New records usually appear within minutes, but it can take longer.",
     ],
     gotchas: [

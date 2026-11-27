@@ -1,5 +1,5 @@
 import type { DeploymentDto, DeploymentHostnameDto, RouteCheckResponse, RouteDto } from "@convex-relay/shared";
-import { CHECK_KEYS, type CheckView, type RouteView } from "./types";
+import { CHECK_KEYS, EXTERNAL_CHECK_KEYS, type CheckView, type RouteView } from "./types";
 
 /** Build the route views of one deployment: `isPrimary` and `lastSeenAt` come from the deployment, not the route. */
 export function routeViewsOf(deployment: DeploymentDto): RouteView[] {
@@ -16,8 +16,8 @@ export function routeViewsOf(deployment: DeploymentDto): RouteView[] {
 }
 
 /** Turns the API's check list into the checklist rows. `relay` failing while the certificate is still being issued is "waiting", not broken. */
-export function toCheckViews(check: RouteCheckResponse | null): CheckView[] {
-  if (!check) return CHECK_KEYS.map((key) => ({ key, state: "unknown", at: null, detail: null }));
+export function toCheckViews(check: RouteCheckResponse | null, external = false): CheckView[] {
+  if (!check) return (external ? EXTERNAL_CHECK_KEYS : CHECK_KEYS).map((key) => ({ key, state: "unknown", at: null, detail: null }));
   const waiting = check.status === "pending_cert" || check.status === "pending_dns" || check.status === "provisioning";
   return check.checks.map((item) => ({
     key: item.id,

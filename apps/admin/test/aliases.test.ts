@@ -188,7 +188,7 @@ describe("POST /api/deployments/:groupId/hostnames", () => {
       [{ name: "Bad_Name" }, 400, "invalid_name"],
       [{ name: "a".repeat(60) }, 400, "invalid_name"],
       [{ name: "ok", domainId: "nope" }, 404, "domain_not_found"],
-      [{ name: "ok", domainId: "ext" }, 409, "domain_unsupported_mode"],
+      [{ name: "ok", domainId: "ext" }, 409, "domain_misconfigured"], // external, but without a host zone
       [{ name: "ok", domainId: "off" }, 409, "domain_disabled"],
     ];
     for (const [body, status, code] of cases) {
@@ -334,6 +334,7 @@ describe("DELETE /api/deployments/:groupId/hostnames/:name", () => {
         { id: b.ids[0], hostname: b.cloud, kind: "cloud" },
       ],
       primary: pair.cloud.hostname,
+      reminder: [],
     });
     expect((await rows<{ hostname: string }>("SELECT hostname FROM routes WHERE deployment_group = ?1 ORDER BY hostname", pair.group)).map((r) => r.hostname)).toEqual([
       "gamma.proxy.rulebox.org",

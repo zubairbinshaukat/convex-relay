@@ -1,11 +1,12 @@
 import { parseDeploymentInput } from "@convex-relay/shared";
-import { useMutation } from "@tanstack/react-query";
-import { BookOpen, Globe, Plug, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Plug, RefreshCw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { hasCode, isConflict, isGone } from "../../api/client";
 import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
-import { useInvalidateRoutes, useRouteDetail } from "../../api/queries";
+import { fetchRouteDetail } from "../../api/loaders";
+import { qk, useInvalidateRoutes, useRouteDetail } from "../../api/queries";
 import type { RouteDetailView } from "../../api/types";
 import { deploymentName, envLines, groupHostnames, partnerHostname, worstStatus } from "../../lib/hostnames";
 import type { LocationApi } from "../../lib/location";
@@ -21,8 +22,8 @@ import { ProgressRing, RequestPath } from "../../ui/visuals";
 import { Tab, TabList, TabPanel, Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
 import { useZoneActions, useZoneList } from "../domains/hooks";
-import { DnsRecordsSummary } from "../guide/DnsRecordsCard";
 import { DeleteRouteDialog } from "./DeleteRouteDialog";
+import { DnsRecordsPanel } from "./DnsRecordsPanel";
 import { HealthChecklist } from "./HealthChecklist";
 import { HostnamesPanel } from "./HostnamesPanel";
 
@@ -30,7 +31,8 @@ export function RouteDetailDrawer({ id, nav }: { id: string; nav: LocationApi })
   const detail = useRouteDetail(id);
   const { zones } = useZoneList();
   const data = detail.data;
-  const echOn = data ? zones.find((z) => z.name === data.domain.name)?.ech === "on" : false;
+  // Mode B: the zone whose ECH matters is the HOST zone (the CNAME leads there), not the external domain.
+  const echOn = data ? zones.find((z) => z.name === (data.dnsRecords?.hostZoneName ?? data.domain.name))?.ech === "on" : false;
   return (
     <Dialog
       open
@@ -89,10 +91,13 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: Locati
   const labelChanged = label.trim() !== (route.projectLabel ?? "");
   const dirty = targetChanged || labelChanged;
 
-  // Re-check = run the whole read again: the check itself, then the route and its deployment.
+  // Re-check = run the whole read again: the check itself, then the route and its deployment. For an external
+  // domain it also asks Cloudflare to restart validating a pending hostname (`refresh`).
+  const qc = useQueryClient();
   const check = useMutation({
     mutationFn: async () => {
-      await refetch();
+      if (domain.mode === "external") qc.setQueryData(qk.route(route.id), await fetchRouteDetail(route.id, undefined, { refresh: true }));
+      else await refetch();
       await invalidate();
     },
   });
@@ -142,7 +147,8 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: Locati
 
   const picked = entries.find((e) => e.cloud.hostname === pickedHost) ?? entries[0];
   const lines = picked ? envLines(picked.cloud.hostname, picked.site?.hostname ?? null) : null;
-  const zone = zones.find((z) => z.name === domain.name);
+  const echZoneName = dnsRecords?.hostZoneName ?? domain.name;
+  const zone = zones.find((z) => z.name === echZoneName);
   const pending = ["pending_dns", "pending_cert", "provisioning"].includes(route.status);
   const lastChecked = checks.map((c) => c.at).filter((x): x is string => !!x).sort().pop() ?? route.lastCheckedAt;
   const unreachable = hasCode(save.error, ERR.targetUnreachable);
@@ -183,11 +189,13 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: Locati
       ) : null}
 
       {zone?.ech === "on" ? (
-        <Callout tone="warn" title={S.routes.detail.ech24(domain.name)} actions={<Button size="sm" loading={echOff.isPending} onClick={() => echOff.mutate(zone)}>{S.routes.echOn.turnOff}</Button>}>
+        <Callout tone="warn" title={dnsRecords ? S.routes.detail.records.echHostZone(echZoneName) : S.routes.detail.ech24(domain.name)} actions={<Button size="sm" loading={echOff.isPending} onClick={() => echOff.mutate(zone)}>{S.routes.echOn.turnOff}</Button>}>
           {S.routes.echOn.explain}
         </Callout>
       ) : null}
 
+      {/* External domain records (Mode B): the one thing to do, so it comes first */}
+      {dnsRecords ? <DnsRecordsPanel card={dnsRecords} status={route.status} reminderDue={data.check?.reminderDue === true} onGuide={() => nav.open({ type: "guide", routeId: route.id })} /> : null}
       {/* Overview: the path this app's requests take, and how healthy it is */}
       <section aria-labelledby="health-title" className="space-y-4 rounded-3xl border border-line bg-surface p-4 shadow-card sm:p-5">
         <RequestPath
@@ -211,18 +219,6 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: Locati
         {data.checkError ? <><p className="text-sm text-muted">{S.routes.detail.checkUnavailable}</p><ErrorMessage error={data.checkError} /></> : null}
         {check.error ? <ErrorMessage error={check.error} /> : null}
       </section>
-      {/* External domain records */}
-      {dnsRecords ? (
-        <section aria-labelledby="guide-title" className="space-y-3">
-          <h3 id="guide-title" className="flex items-center gap-2 text-xl"><Globe aria-hidden className="size-5 text-primary" />{S.routes.detail.guideTitle}</h3>
-          <p className="text-sm text-muted">{S.routes.detail.guideBody}</p>
-          <DnsRecordsSummary card={dnsRecords} />
-          <Button icon={<BookOpen aria-hidden className="size-4" />} variant={route.status === "pending_dns" ? "primary" : "secondary"} onClick={() => nav.open({ type: "guide", routeId: route.id })}>
-            {S.routes.detail.guideOpen}
-          </Button>
-        </section>
-      ) : null}
-
       {/* Connect */}
       <section aria-labelledby="connect-title" className="space-y-3">
         <div>

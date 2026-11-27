@@ -4,8 +4,8 @@ Admin Worker of Convex Relay: built-in login (password + authenticator code), se
 resource endpoints (zones, health, probe, audit, deployments, routes, aliases, groups, export and import) and the
 dashboard (`apps/admin/web`, built to `web/dist` and served as Workers Static Assets: only `/api/*` runs Worker code,
 every other path is a static file or falls back to `index.html`, which includes `/setup`). External domains
-("Mode B") are planned: `GET /api/external-domains` answers 404 `not_found` until then and the dashboard shows
-"not available in this version yet".
+("Mode B", Cloudflare for SaaS) are served by `/api/external-domains` (see [External domains](#external-domains-mode-b));
+an older admin answers 404 `not_found` there and the dashboard shows "not available in this version yet".
 Cloudflare Access is not used: the built-in login is the only protection.
 
 Needs Node 22+ for Wrangler (the tests also run on Node 20) and pnpm.
@@ -107,7 +107,9 @@ not exist on the admin" (the dashboard shows that as "not available in this vers
   without extra access, so each one is tested with a read-only call: a 403 gives `missing` (and the name
   appears in `permissions.missing`); a working read gives `ok` for Read permissions and `unverified` for
   Edit permissions, because Edit cannot be proven without changing something. Only `missing` fails
-  the overall `ok`. `Zone > SSL and Certificates > Edit` is optional (Mode B) and never probed.
+  the overall `ok`. `Zone > SSL and Certificates > Edit` is optional until an external domain exists, then it is
+  required and probed with a one-item list of custom hostnames on the first host zone (`unverified`, because Edit
+  cannot be proven without changing something; `missing` on a 403; "not turned on" when Cloudflare answers 403 / 1404).
 - **Probe.** `target` is a deployment name (`gallant-civet-568`), `https://<name>.convex.cloud` or
   `https://<name>.convex.site`; anything else is 400 `invalid_target` (E5). Only the validated name is
   used, to build `https://<name>.convex.cloud/version` and `.convex.site/version`. The server never
@@ -126,10 +128,10 @@ standard body, which may carry an optional `details` object (for example `existi
 |---|---|---|---|
 | POST | `/api/deployments` | `{ domainId, name, target, includeSite?: true, projectLabel?, saveAnyway?: false }` | 201 `{ group, routes: [Route], warnings: [{ code, message }], note }` |
 | GET | `/api/routes` | `domainId`, `status`, `q` (hostname contains, case-insensitive) | `{ routes: [Route] }` (newest first, at most 500) |
-| GET | `/api/routes/:id` | | `{ route, domain: { id, name, mode, proxyBase, enabled }, siblings: [Route], url, env: { vite, next, generic } }` |
+| GET | `/api/routes/:id` | | `{ route, domain: { id, name, mode, proxyBase, enabled }, siblings: [Route], url, env: { vite, next, generic }, dnsRecords }` (`dnsRecords` is the records card for external routes, `null` otherwise) |
 | PATCH | `/api/routes/:id` | `{ target?, projectLabel?, enabled?, expectedUpdatedAt }` (`expectedUpdatedAt` required, plus at least one other field) | `{ route, note }` |
-| DELETE | `/api/routes/:id` | | `{ deleted: true, id, hostname }` |
-| POST | `/api/routes/:id/check` | `{}` | `{ route, status, statusDetail, checkedAt, echOn, checks: [{ id, label, state, detail, checkedAt }] }` |
+| DELETE | `/api/routes/:id` | | `{ deleted: true, id, hostname, reminder }` (`reminder` = records to remove at the DNS provider, E15; `[]` for Mode A) |
+| POST | `/api/routes/:id/check` | `{}`; `?refresh=1` (external routes: also restart Cloudflare's validation of a pending hostname) | `{ route, status, statusDetail, checkedAt, echOn, checks: [{ id, label, state, detail, checkedAt }], reminderDue, external }` (`reminderDue`: E9, an external route has waited for its DNS records for 24 h; `external`: the custom hostname's statuses, `null` for Mode A) |
 
 `Route` = `{ id, hostname, kind, target, enabled, status, statusDetail, lastCheckedAt, projectLabel,
 deploymentGroup, domainId, domainName, cfResourceType, cfResourceId, createdAt, updatedAt }`. `updatedAt`
@@ -371,6 +373,63 @@ Every POST/PUT/PATCH/DELETE must send `Content-Type: application/json` and an `O
 to `https://<ADMIN_HOST>` (`http://` also for `localhost`). Browsers do this by themselves; with curl
 add `-H "Origin: https://<ADMIN_HOST>"`.
 
+## External domains (Mode B)
+
+Domains whose DNS is at another provider use **Cloudflare for SaaS** on a *host zone* (one of your enabled Cloudflare
+domains). Background, sources and the places where PRD 3.2 / 3.3 were amended: [docs/cloudflare-for-saas-notes.md](../../docs/cloudflare-for-saas-notes.md).
+The owner-facing setup is in the [README](../../README.md#external-domains-domains-managed-elsewhere).
+
+All endpoints need a session; state-changing ones also the `Origin` + JSON rules. Nothing here changes the host zone:
+the one-time setup (Custom Hostnames, DNS record, fallback origin, Workers route, ECH) stays an owner action, and the
+admin only **reads** it. `CfClient` has `setFallbackOrigin` / `deleteFallbackOrigin` (tested) but no endpoint uses them.
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | `/api/external-domains` | | `{ domains: [{ id, name, proxyBase, hostZoneId, hostZoneName, routeCount, createdAt, updatedAt }] }`. Stored data only, no Cloudflare call. |
+| POST | `/api/external-domains` | `{ name, hostZoneId, proxyBase? }` | 201 `{ domain }`. `hostZoneId` must be an **enabled Cloudflare-mode** domain of this panel. `proxyBase` defaults to `proxy.<name>` (or `<name>` when it already starts with `proxy.`) and must be the domain or inside it. 400 `invalid_domain` (not a domain, an IP, one label: addresses are always **subdomains**, a CNAME cannot live at the apex), `invalid_proxy_base`, `domain_in_host_zone` (inside the host zone: use Mode A); 409 `domain_name_taken`, `host_zone_disabled`; 404 `host_zone_not_found`. |
+| DELETE | `/api/external-domains/:id` | | `{ deleted: true, id, name }`. 409 `domain_has_routes` while any route uses it. |
+| GET | `/api/external-domains/:id/setup` | | the host zone checklist (below) for that domain |
+| GET | `/api/external-domains/setup` | `hostZoneId`, `proxyBase` (both required) | the same checklist before the domain exists |
+
+**Host zone checklist** `{ hostZoneId, hostZoneName, proxyBase, ready, checks, steps, relayPattern, fallbackOrigin, checkedAt }`.
+`checks[]` = `{ id, label, state: pass|fail|warn|unknown, detail, fix, readme, required }` for `token_permission`,
+`custom_hostnames_enabled`, `fallback_origin`, `fallback_record`, `relay_route`, `host_zone_ech` (the last one is a
+warning, `required: false`). `steps[]` = the exact manual steps with the values to type. Five read-only Cloudflare calls
+(custom hostnames list, fallback origin, Workers routes, ECH, one DNS lookup); a failing read makes that check `unknown`.
+The relay route check accepts any route that makes the relay the most specific match for `relay-check.<proxyBase>`
+(or, once the domain has routes, for every stored hostname): `*/*`, `*.<base>/*`, per-hostname patterns.
+
+**Routes on an external domain** use the same pipeline as Mode A (`POST /api/deployments` with the external `domainId`,
+aliases, primary, group target, export/import):
+
+- Preflight: the usual E1-E6, the host zone still exists (E16), and the fallback origin exists (else 409 `host_zone_not_ready`; a
+  pending one is a warning). There is no DNS-record check (the name is not in a zone of this account).
+- Create: `POST /zones/{host}/custom_hostnames` with `ssl: { method: "http", type: "dv" }` (the owner adds one CNAME), then the KV key,
+  status `pending_dns`. The id is stored as `cf_resource_type = 'custom_hostname'`. 409 `custom_hostname_exists` when the hostname
+  already exists (never taken over), 409 `custom_hostnames_not_enabled`, 400 `hostname_rejected`, 403 `missing_permission` (names
+  `Zone > SSL and Certificates > Edit`), 429 `rate_limited`.
+- Rollback (E7) deletes the custom hostname and the KV key; if the create answered nothing (5xx / timeout) the hostname is looked up
+  by name and deleted, but never after a definite refusal. If an undo step fails the row stays as `error` with what is left.
+- Delete removes KV key, custom hostname (certificates go with it) and row, resumable like Mode A, and returns the E15 `reminder`.
+- Check (`POST /api/routes/:id/check`): `GET` the custom hostname, read the **host zone's** ECH, and fetch the relay's health through the
+  hostname only once hostname **and** certificate are active. Status mapping (all 16 hostname and 21 certificate statuses are mapped,
+  unknown ones read as "waiting"): hostname `pending`-like -> `pending_dns`; `moved` -> `pending_dns` and validation is restarted
+  (`PATCH`); `blocked`, `test_failed`, `deleted` -> `error`; hostname active + certificate waiting -> `pending_cert`; `*_timed_out`,
+  `expired` -> `error`; both active + relay answers -> `active`. `?refresh=1` restarts validation of a pending hostname. A route with
+  `status = pending_dns` for 24 h reports `reminderDue` (E9); the admin itself never times out.
+- `GET /api/routes/:id` carries the records card: `{ hostname, domain, hostZoneName, fallbackOrigin, certificateMethod, hostnameStatus,
+  sslStatus, errors, records: [{ id, purpose: traffic|cert|ownership, type: CNAME|TXT, name, value, status: pending|verified|error,
+  required, detail }] }`. The CNAME is the only required record with the HTTP method; certificate TXT records and the optional DCV
+  delegation CNAME appear only for a TXT-method hostname, the ownership TXT is optional. A Cloudflare failure does not fail the route
+  detail: the card then carries the error.
+
+**Subrequests** (free plan: 50 per request; D1, KV and `fetch` counted alike, measured by tests): create a pair 18 (10 D1, 2 KV, 4 Cloudflare,
+2 probes), 19 when the second hostname fails and both are rolled back; add an alias pair 18; check 6 / 7 / 8 (a pending route / with a
+validation restart / with the relay fetch); route detail 5; delete a pair 9; delete a full deployment of 5 hostnames (10 custom
+hostnames) 33 (13 D1, 10 KV, 10 Cloudflare); host zone checklist 8 (5 Cloudflare reads).
+
+Migration: none. `domains.mode = 'external'` with `host_zone_id` and `proxy_base` already existed (migration 0001), and everything
+that changes (hostname status, records) is read live from Cloudflare.
 ## Deploy by hand (nothing here is run for you)
 
 1. `npx wrangler login`

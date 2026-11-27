@@ -26,17 +26,17 @@ export async function fetchRoutes(signal?: AbortSignal): Promise<RoutesData> {
     .slice(0, MAX_AUTO_CHECKS);
   if (waiting.length > 0) {
     // A failing check (Cloudflare unreachable, token problem) must not hide the list: the next poll tries again.
-    await Promise.allSettled(waiting.map((r) => api.routes.check(r.id, signal)));
+    await Promise.allSettled(waiting.map((r) => api.routes.check(r.id, { signal })));
     if (!signal?.aborted) deployments = (await api.deployments.list(signal)).deployments;
   }
   return { deployments, routes: deployments.flatMap(routeViewsOf) };
 }
 
 /** What the route drawer needs: the route, its deployment and a fresh check. Three calls, one result. */
-export async function fetchRouteDetail(id: string, signal?: AbortSignal): Promise<RouteDetailView> {
+export async function fetchRouteDetail(id: string, signal?: AbortSignal, options: { refresh?: boolean } = {}): Promise<RouteDetailView> {
   const [detail, checked] = await Promise.all([
     api.routes.get(id, signal),
-    api.routes.check(id, signal).then(
+    api.routes.check(id, { signal, refresh: options.refresh === true }).then(
       (check) => ({ check, error: null as unknown }),
       (error: unknown) => ({ check: null, error }),
     ),
@@ -45,7 +45,7 @@ export async function fetchRouteDetail(id: string, signal?: AbortSignal): Promis
   // (the `.site` route of a main route and the other way round), or the address would stay "waiting".
   const partnerHost = partnerHostname(detail.route.hostname, detail.route.kind);
   const partner = detail.siblings.find((s) => s.hostname === partnerHost);
-  if (partner && CHECKABLE.has(partner.status)) await api.routes.check(partner.id, signal).catch(() => undefined);
+  if (partner && CHECKABLE.has(partner.status)) await api.routes.check(partner.id, { signal, refresh: options.refresh === true }).catch(() => undefined);
   // The checks may have changed the statuses; read the deployment after them so every row shows the same answer.
   const { deployment } = await api.deployments.get(detail.route.deploymentGroup, signal);
   const all: RouteView[] = routeViewsOf(deployment);
@@ -58,8 +58,8 @@ export async function fetchRouteDetail(id: string, signal?: AbortSignal): Promis
     deployment,
     check: checked.check,
     checkError: checked.error,
-    checks: toCheckViews(checked.check),
-    dnsRecords: detail.dnsRecords ?? null,
+    checks: toCheckViews(checked.check, detail.domain.mode === "external"),
+    dnsRecords: detail.dnsRecords,
   };
 }
 

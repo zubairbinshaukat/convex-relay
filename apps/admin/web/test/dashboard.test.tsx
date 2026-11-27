@@ -66,7 +66,7 @@ describe("domains (F4)", () => {
     expect(await screen.findByText("No longer in your Cloudflare account")).toBeInTheDocument();
   });
 
-  it("shows a clear 'coming in v1.1' state, not a crash, when external domains are unavailable", async () => {
+  it("shows a clear 'not available on this server' state, not a crash, when the server has no external domains", async () => {
     const { user, server } = mountApp("demo");
     const original = server.fetch;
     vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
@@ -77,8 +77,8 @@ describe("domains (F4)", () => {
     await loginAsDemo(user);
     window.location.hash = "#domains";
     expect(await screen.findByText("Not available in this version yet")).toBeInTheDocument();
-    expect(screen.getByText("Coming in v1.1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "See how the guide works" })).toBeInTheDocument();
+    expect(screen.getByText("Not available on this server")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect your own domain" })).not.toBeInTheDocument();
   });
 });
 
@@ -188,7 +188,7 @@ describe("external-domain guide", () => {
     const { user } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#domains";
-    await user.click(await screen.findByRole("button", { name: "See how the guide works" }));
+    await user.click(await screen.findByRole("button", { name: "Open the DNS guide" }));
     const dialog = await screen.findByRole("dialog");
     const tabs = within(dialog).getByRole("tablist", { name: "DNS providers" });
     for (const p of ["Cloudflare", "Spaceship", "Namecheap", "GoDaddy", "Porkbun", "Hostinger", "Squarespace / Google Domains", "Amazon Route 53", "Other / I don't know"]) {
@@ -217,7 +217,7 @@ describe("external-domain guide", () => {
     const { user } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#domains";
-    await user.click(await screen.findByRole("button", { name: "See how the guide works" }));
+    await user.click(await screen.findByRole("button", { name: "Open the DNS guide" }));
     const dialog = await screen.findByRole("dialog");
     const first = within(dialog).getAllByRole("tab")[0]!;
     first.focus();
@@ -229,25 +229,28 @@ describe("external-domain guide", () => {
     const { user } = mountApp("demo");
     await loginAsDemo(user);
     window.location.hash = "#domains";
-    await user.click(await screen.findByRole("button", { name: "See how the guide works" }));
+    await user.click(await screen.findByRole("button", { name: "Open the DNS guide" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(within(dialog).getByRole("tab", { name: providerTab("Porkbun") }));
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(await within(dialog).findByText("Add these records")).toBeInTheDocument();
     // the boxes carry the provider's own names (Porkbun calls the value box "Answer")
-    expect(within(dialog).getAllByText("Answer")).toHaveLength(3);
-    expect(within(dialog).getByText("Record 1 of 3")).toBeInTheDocument();
+    // The example address uses the REAL fallback origin of the host zone (no demo constants) and needs one record only.
+    expect(await within(dialog).findByText("saas.example.com")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/your-host-zone/)).not.toBeInTheDocument();
+    expect(within(dialog).getAllByText("Answer")).toHaveLength(1);
+    expect(within(dialog).getByText("Record 1 of 1")).toBeInTheDocument();
     // short names are on by default: only what to type in the Host box
     expect(within(dialog).getByText("shop.proxy")).toBeInTheDocument();
-    expect(within(dialog).getByText("_acme-challenge.shop.proxy")).toBeInTheDocument();
-    expect(within(dialog).getAllByRole("button", { name: /Copy name/ }).length).toBe(3);
+    expect(within(dialog).queryByText(/_acme-challenge/)).not.toBeInTheDocument();
+    expect(within(dialog).getAllByRole("button", { name: /Copy name/ }).length).toBe(1);
     await user.click(within(dialog).getByLabelText("Show only what to type in the Host box"));
-    expect(within(dialog).getByText("shop.proxy.example.com")).toBeInTheDocument();
+    expect(within(dialog).getByText("shop.proxy.quizapp.example.org")).toBeInTheDocument();
     // ticking a card updates the progress (local only)
-    expect(within(dialog).getByRole("img", { name: "0 of 3 added" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "0 of 1 added" })).toBeInTheDocument();
     await user.click(within(dialog).getAllByLabelText("I added this one")[0]!);
-    expect(within(dialog).getByRole("img", { name: "1 of 3 added" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "1 of 1 added" })).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(await within(dialog).findByText(/Checking starts once you have added an app/)).toBeInTheDocument();
   });
@@ -267,10 +270,11 @@ describe("external-domain guide", () => {
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(await within(dialog).findByText("booking.proxy")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    expect((await within(dialog).findAllByText("Not seen yet")).length).toBe(3);
+    // the needed CNAME and the optional ownership TXT, each with Cloudflare's own verdict
+    expect((await within(dialog).findAllByText("Not seen yet")).length).toBe(2);
     server.controls.verifyAllRecords();
     await user.click(within(dialog).getByRole("button", { name: "Check now" }));
-    expect((await within(dialog).findAllByText("Found")).length).toBe(3);
+    expect((await within(dialog).findAllByText("Found")).length).toBe(2);
     expect(await within(dialog).findByText("Everything is active.")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
     expect(await within(dialog).findByText("Your address is live")).toBeInTheDocument();

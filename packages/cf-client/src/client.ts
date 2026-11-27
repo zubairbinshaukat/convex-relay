@@ -1,18 +1,28 @@
 import { CfApiError, type CfErrorCode, type CfMessage } from "./errors.js";
 import {
   accountSchema,
+  customHostnameSchema,
   dnsRecordSchema,
   envelopeSchema,
   echSettingSchema,
+  fallbackOriginSchema,
   tokenVerifySchema,
+  validationRecordSchema,
   workersDomainSchema,
+  workersRouteSchema,
   zoneSchema,
   type Account,
+  type CreateCustomHostnameInput,
+  type CustomHostname,
+  type CustomHostnameValidationRecord,
+  type DcvMethod,
   type DnsRecord,
   type EchValue,
+  type FallbackOrigin,
   type PutWorkersDomainInput,
   type TokenStatus,
   type WorkersDomain,
+  type WorkersRoute,
   type Zone,
 } from "./schemas.js";
 import { z } from "zod";
@@ -29,7 +39,7 @@ export const PERMISSIONS = {
   workersRoutesEdit: "Zone > Workers Routes > Edit",
   dnsEdit: "Zone > DNS > Edit",
   accountSettingsRead: "Account > Account Settings > Read",
-  /** Only needed for external domains (Mode B). */
+  /** Needed for external domains (Mode B): custom hostnames and the fallback origin (API name: "SSL and Certificates Write"). */
   sslEdit: "Zone > SSL and Certificates > Edit",
 } as const;
 
@@ -51,7 +61,7 @@ export interface CfClientOptions {
 
 interface RequestSpec {
   operation: string;
-  method: "GET" | "PUT" | "PATCH" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   query?: Record<string, string>;
   body?: unknown;
@@ -76,6 +86,13 @@ function backoffMs(attempt: number, retryAfter: string | null, random: () => num
 
 function classify(status: number, errors: CfMessage[]): CfErrorCode {
   const text = errors.map((e) => e.message).join(" ");
+  const codes = errors.map((e) => e.code);
+  // Cloudflare for SaaS error codes (https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/reference/status-codes/custom-hostnames/).
+  // The HTTP status is part of the match so an unrelated 404 that happens to carry code 1404 is not misread.
+  if (status === 403 && codes.includes(1404)) return "custom_hostnames_not_enabled";
+  if (status === 403 && codes.includes(1405)) return "custom_hostnames_quota";
+  if (status === 400 && codes.some((c) => (c >= 1407 && c <= 1411) || c === 1469)) return "hostname_rejected";
+  if (status === 409 && codes.includes(1406)) return "conflict";
   if (status === 429) return "rate_limited";
   if (status >= 500) return "cloudflare_unavailable";
   if (status === 401) return "invalid_token";
@@ -241,7 +258,13 @@ export class CfClient {
       query: { name: input.name, per_page: "10" },
       permissions: [PERMISSIONS.dnsEdit],
     });
-    return this.#parse("listDnsRecords", dnsRecordSchema.array(), result).map((r) => ({ id: r.id, type: r.type, name: r.name }));
+    return this.#parse("listDnsRecords", dnsRecordSchema.array(), result).map((r) => ({
+      id: r.id,
+      type: r.type,
+      name: r.name,
+      content: r.content ?? null,
+      proxied: r.proxied ?? null,
+    }));
   }
 
   /** `PUT /accounts/{accountId}/workers/domains`: attach a hostname to a Worker as a Custom Domain. */
@@ -264,6 +287,143 @@ export class CfClient {
       path: `/accounts/${encodeURIComponent(this.#accountId)}/workers/domains/${encodeURIComponent(domainId)}`,
       permissions: [PERMISSIONS.workersScriptsEdit, PERMISSIONS.workersRoutesEdit, PERMISSIONS.dnsEdit],
     });
+  }
+
+  // -- Cloudflare for SaaS: custom hostnames and fallback origin (Mode B) --------------------------------------
+
+  /**
+   * `POST /zones/{zoneId}/custom_hostnames`. The response may not carry `validation_records` yet; read the
+   * hostname again later (`getCustomHostname`). Hostnames over 64 characters need Cloudflare branding.
+   */
+  async createCustomHostname(input: CreateCustomHostnameInput): Promise<CustomHostname> {
+    const { result } = await this.#request({
+      operation: "createCustomHostname",
+      method: "POST",
+      path: `/zones/${encodeURIComponent(input.zoneId)}/custom_hostnames`,
+      body: {
+        hostname: input.hostname,
+        ssl: { method: input.method, type: "dv", ...(input.hostname.length > 64 ? { cloudflare_branding: true } : {}) },
+      },
+      permissions: [PERMISSIONS.sslEdit],
+    });
+    return toCustomHostname(this.#parse("createCustomHostname", customHostnameSchema, result));
+  }
+
+  /** `GET /zones/{zoneId}/custom_hostnames/{id}`. Throws `not_found` when it no longer exists. */
+  async getCustomHostname(zoneId: string, id: string): Promise<CustomHostname> {
+    const { result } = await this.#request({
+      operation: "getCustomHostname",
+      method: "GET",
+      path: `/zones/${encodeURIComponent(zoneId)}/custom_hostnames/${encodeURIComponent(id)}`,
+      permissions: [PERMISSIONS.sslEdit],
+    });
+    return toCustomHostname(this.#parse("getCustomHostname", customHostnameSchema, result));
+  }
+
+  /** `GET /zones/{zoneId}/custom_hostnames` (one page). `hostname` filters server-side; callers still compare the answer. */
+  async listCustomHostnames(zoneId: string, options: { hostname?: string; perPage?: number } = {}): Promise<CustomHostname[]> {
+    const { result } = await this.#request({
+      operation: "listCustomHostnames",
+      method: "GET",
+      path: `/zones/${encodeURIComponent(zoneId)}/custom_hostnames`,
+      query: { per_page: String(options.perPage ?? 20), ...(options.hostname === undefined ? {} : { hostname: options.hostname }) },
+      permissions: [PERMISSIONS.sslEdit],
+    });
+    return this.#parse("listCustomHostnames", customHostnameSchema.array(), result).map(toCustomHostname);
+  }
+
+  /** The custom hostname with exactly this name, or `null`. The filter is not trusted: the name is compared here. */
+  async findCustomHostname(zoneId: string, hostname: string): Promise<CustomHostname | null> {
+    const wanted = hostname.toLowerCase();
+    return (await this.listCustomHostnames(zoneId, { hostname })).find((h) => h.hostname.toLowerCase() === wanted) ?? null;
+  }
+
+  /**
+   * `PATCH /zones/{zoneId}/custom_hostnames/{id}` with the same `ssl.method` / `ssl.type` as the create: restarts
+   * validation (a Moved hostname goes back to Pending, the retry schedule starts over). Cloudflare answers 202.
+   */
+  async refreshCustomHostname(zoneId: string, id: string, method: DcvMethod): Promise<CustomHostname> {
+    const { result } = await this.#request({
+      operation: "refreshCustomHostname",
+      method: "PATCH",
+      path: `/zones/${encodeURIComponent(zoneId)}/custom_hostnames/${encodeURIComponent(id)}`,
+      body: { ssl: { method, type: "dv" } },
+      permissions: [PERMISSIONS.sslEdit],
+    });
+    return toCustomHostname(this.#parse("refreshCustomHostname", customHostnameSchema, result));
+  }
+
+  /** `DELETE /zones/{zoneId}/custom_hostnames/{id}`: also removes the certificates. */
+  async deleteCustomHostname(zoneId: string, id: string): Promise<void> {
+    await this.#request({
+      operation: "deleteCustomHostname",
+      method: "DELETE",
+      path: `/zones/${encodeURIComponent(zoneId)}/custom_hostnames/${encodeURIComponent(id)}`,
+      permissions: [PERMISSIONS.sslEdit],
+    });
+  }
+
+  /**
+   * Read-only probe for "SSL and Certificates" access and for "Custom Hostnames is enabled": a one-item list.
+   * `custom_hostnames_not_enabled` (403 / 1404) is thrown as is, so callers can tell it from a missing permission.
+   */
+  async probeSslAccess(zoneId: string): Promise<void> {
+    await this.listCustomHostnames(zoneId, { perPage: 5 });
+  }
+
+  /** `GET /zones/{zoneId}/custom_hostnames/fallback_origin`; `null` when none is set. */
+  async getFallbackOrigin(zoneId: string): Promise<FallbackOrigin | null> {
+    let result: unknown;
+    try {
+      ({ result } = await this.#request({
+        operation: "getFallbackOrigin",
+        method: "GET",
+        path: `/zones/${encodeURIComponent(zoneId)}/custom_hostnames/fallback_origin`,
+        permissions: [PERMISSIONS.sslEdit],
+      }));
+    } catch (error) {
+      if (error instanceof CfApiError && error.code === "not_found") return null;
+      throw error;
+    }
+    const parsed = this.#parse("getFallbackOrigin", fallbackOriginSchema, result);
+    return parsed.origin ? { origin: parsed.origin, status: parsed.status ?? "unknown", errors: parsed.errors ?? [] } : null;
+  }
+
+  /**
+   * `PUT /zones/{zoneId}/custom_hostnames/fallback_origin`. Part of the typed client but deliberately not wired to any
+   * admin endpoint: the one-time host zone setup stays an owner action (see README, "External domains").
+   */
+  async setFallbackOrigin(zoneId: string, origin: string): Promise<FallbackOrigin> {
+    const { result } = await this.#request({
+      operation: "setFallbackOrigin",
+      method: "PUT",
+      path: `/zones/${encodeURIComponent(zoneId)}/custom_hostnames/fallback_origin`,
+      body: { origin },
+      permissions: [PERMISSIONS.sslEdit],
+    });
+    const parsed = this.#parse("setFallbackOrigin", fallbackOriginSchema, result);
+    return { origin: parsed.origin ?? origin, status: parsed.status ?? "unknown", errors: parsed.errors ?? [] };
+  }
+
+  /** `DELETE /zones/{zoneId}/custom_hostnames/fallback_origin`. Not wired to the admin API either. */
+  async deleteFallbackOrigin(zoneId: string): Promise<void> {
+    await this.#request({
+      operation: "deleteFallbackOrigin",
+      method: "DELETE",
+      path: `/zones/${encodeURIComponent(zoneId)}/custom_hostnames/fallback_origin`,
+      permissions: [PERMISSIONS.sslEdit],
+    });
+  }
+
+  /** Read-only: `GET /zones/{zoneId}/workers/routes`. */
+  async listWorkersRoutes(zoneId: string): Promise<WorkersRoute[]> {
+    const { result } = await this.#request({
+      operation: "listWorkersRoutes",
+      method: "GET",
+      path: `/zones/${encodeURIComponent(zoneId)}/workers/routes`,
+      permissions: [PERMISSIONS.workersRoutesEdit],
+    });
+    return this.#parse("listWorkersRoutes", workersRouteSchema.array(), result).map((r) => ({ id: r.id, pattern: r.pattern, script: r.script ?? null }));
   }
 
   #parse<T>(operation: string, schema: z.ZodType<T>, value: unknown): T {
@@ -356,6 +516,40 @@ export class CfClient {
     }
     return { result: envelope.data.result, resultInfo: envelope.data.result_info };
   }
+}
+
+const toValidationRecord = (r: z.infer<typeof validationRecordSchema>): CustomHostnameValidationRecord => ({
+  status: r.status ?? null,
+  txtName: r.txt_name ?? null,
+  txtValue: r.txt_value ?? null,
+  httpUrl: r.http_url ?? null,
+  httpBody: r.http_body ?? null,
+  cname: r.cname ?? null,
+  cnameTarget: r.cname_target ?? null,
+});
+
+function toCustomHostname(h: z.infer<typeof customHostnameSchema>): CustomHostname {
+  const ssl = h.ssl;
+  const owner = h.ownership_verification;
+  return {
+    id: h.id,
+    hostname: h.hostname,
+    status: h.status ?? null,
+    verificationErrors: h.verification_errors ?? [],
+    createdAt: h.created_at ?? null,
+    ownershipVerification: owner?.name && owner.value ? { name: owner.name, value: owner.value } : null,
+    ssl: ssl
+      ? {
+          status: ssl.status ?? null,
+          method: ssl.method ?? null,
+          type: ssl.type ?? null,
+          certificateAuthority: ssl.certificate_authority ?? null,
+          validationErrors: (ssl.validation_errors ?? []).map((e) => e.message ?? "").filter((m) => m !== ""),
+          validationRecords: (ssl.validation_records ?? []).map(toValidationRecord),
+          dcvDelegationRecords: (ssl.dcv_delegation_records ?? []).map(toValidationRecord),
+        }
+      : null,
+  };
 }
 
 function toWorkersDomain(d: z.infer<typeof workersDomainSchema>): WorkersDomain {

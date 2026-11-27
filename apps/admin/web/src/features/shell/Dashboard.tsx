@@ -13,6 +13,7 @@ import { useAuth } from "../auth/AuthContext";
 import { DomainsSection } from "../domains/DomainsSection";
 const GuideModal = lazy(() => import("../guide/GuideModal").then((m) => ({ default: m.GuideModal })));
 import { AddDeploymentDrawer } from "../routes/AddDeploymentDrawer";
+import { ReminderHost } from "../routes/ReminderDialog";
 import { RouteDetailDrawer } from "../routes/RouteDetailDrawer";
 import { RoutesSection } from "../routes/RoutesSection";
 import { SettingsSection } from "../settings/SettingsSection";
@@ -126,6 +127,7 @@ export function Dashboard() {
         <NavLinks section={nav.section} variant="bottom" />
       </nav>
 
+      <ReminderHost />
       {overlay?.type === "add" ? <AddDeploymentDrawer nav={nav} presetDomainId={overlay.domainId} /> : null}
       {overlay?.type === "route" ? <RouteDetailDrawer id={overlay.id} nav={nav} /> : null}
       {overlay?.type === "guide" ? <Suspense fallback={null}><GuideModal routeId={overlay.routeId} nav={nav} onClose={() => nav.open({ type: "route", id: overlay.routeId })} /></Suspense> : null}

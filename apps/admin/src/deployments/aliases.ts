@@ -21,6 +21,7 @@ import { buildHostnameDto, deploymentNotFound, echWarning, groupVersion, hostnam
 import { dbError, errorLabel, loadGroup, type RouteRow } from "./model.js";
 import { primarySwapStatements } from "./primary.js";
 import { loadCreatableDomain, planRoutes, preflightRoutes, provisionRoutes, requireRelayService } from "./provision.js";
+import { reminderFor } from "../external/custom-hostname.js";
 
 export const aliasRoutes = new Hono<AppEnv>();
 
@@ -72,7 +73,10 @@ aliasRoutes.post("/:groupId/hostnames", async (c) => {
     const planned = planRoutes({ name: body.name, target: deployment, includeSite: body.includeSite ?? lead.site !== null }, domain.proxy_base);
     const warnings = await preflightRoutes(c, domain, planned, { probe: false });
     // E24: not an error, a warning. A failed read just means no warning.
-    if ((await readEchByZone(client, [domain.zoneId])).get(domain.zoneId) === true) warnings.push(echWarning(domain.name, domain.zoneId));
+    if ((await readEchByZone(client, [domain.zoneId])).get(domain.zoneId) === true) {
+      const external = domain.mode === "external";
+      warnings.push(echWarning(external ? (domain.host_zone_name ?? domain.name) : domain.name, domain.zoneId, external));
+    }
     checked = { domain, planned, warnings, label: lead.cloud.project_label };
   } catch (error) {
     if (error instanceof ApiError) {
@@ -242,6 +246,7 @@ aliasRoutes.delete("/:groupId/hostnames/:name", async (c) => {
     hostname: name,
     routes: removing.map((r) => ({ id: r.id, hostname: r.hostname, kind: r.kind === "site" ? "site" : "cloud" })),
     primary,
+    reminder: reminderFor(removing),
   };
   return c.json(response);
 });

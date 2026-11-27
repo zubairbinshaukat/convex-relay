@@ -12,12 +12,12 @@ export async function insertDomain(
   id: string,
   name: string,
   zoneId: string | null,
-  extra: { enabled?: number; proxyBase?: string; mode?: string } = {},
+  extra: { enabled?: number; proxyBase?: string; mode?: string; hostZoneId?: string | null } = {},
 ): Promise<void> {
   await env.DB.prepare(
-    "INSERT INTO domains (id, name, mode, zone_id, host_zone_id, proxy_base, enabled, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+    "INSERT INTO domains (id, name, mode, zone_id, host_zone_id, proxy_base, enabled, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?7, ?5, ?6, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
   )
-    .bind(id, name, extra.mode ?? "cloudflare", zoneId, extra.proxyBase ?? `proxy.${name}`, extra.enabled ?? 1)
+    .bind(id, name, extra.mode ?? "cloudflare", zoneId, extra.proxyBase ?? `proxy.${name}`, extra.enabled ?? 1, extra.hostZoneId ?? null)
     .run();
 }
 
@@ -36,6 +36,8 @@ export interface SeedRoute {
   createdAt?: string;
   /** Default: a cloud route is the primary of its group unless the group already has one. */
   primary?: boolean;
+  /** `custom_hostname` for a Mode B route. Default `workers_domain`. */
+  cfType?: "workers_domain" | "custom_hostname";
 }
 
 /** Insert a route row directly (no Cloudflare, no KV). */
@@ -43,7 +45,7 @@ export async function insertRoute(r: SeedRoute): Promise<void> {
   const at = r.createdAt ?? "2026-01-02T00:00:00.000Z";
   await env.DB.prepare(
     `INSERT INTO routes (id, domain_id, deployment_group, project_label, hostname, kind, target_url, enabled, cf_resource_type, cf_resource_id, status, status_detail, last_checked_at, is_primary, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'workers_domain', ?9, ?10, ?11, NULL,
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?14, ?9, ?10, ?11, NULL,
        CASE WHEN ?13 IS NOT NULL THEN ?13 WHEN ?6 = 'cloud' AND NOT EXISTS (SELECT 1 FROM routes WHERE deployment_group = ?3 AND is_primary = 1) THEN 1 ELSE 0 END, ?12, ?12)`,
   )
     .bind(
@@ -60,6 +62,7 @@ export async function insertRoute(r: SeedRoute): Promise<void> {
       r.statusDetail ?? null,
       at,
       r.primary === undefined ? null : r.primary ? 1 : 0,
+      r.cfType ?? "workers_domain",
     )
     .run();
 }

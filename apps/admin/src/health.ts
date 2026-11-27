@@ -112,15 +112,43 @@ async function probeZones(client: CfClient): Promise<{ check: PermissionCheck; z
   }
 }
 
-async function checkPermissions(client: CfClient, accountOk: boolean): Promise<PermissionCheck[]> {
+/** Mode B: the host zone the SSL probe runs against, and whether the permission is required (an external domain exists). */
+export interface SslTarget {
+  zoneId: string | null;
+  required: boolean;
+}
+
+/**
+ * "SSL and Certificates > Edit" cannot be tested without changing something, so the read side is probed with a one-item
+ * list of custom hostnames on a host zone. Cloudflare answering "not enabled" (403 / 1404) proves the token is accepted.
+ */
+async function probeSsl(client: CfClient, target: SslTarget): Promise<PermissionCheck> {
+  const probe: Probe = { name: PERMISSIONS.sslEdit, required: target.required, kind: "edit", scope: "none" };
+  if (target.zoneId === null) return check(probe, "unverified", "Only needed for external domains; not checked until you add one.");
+  try {
+    await client.probeSslAccess(target.zoneId);
+    return check(probe, "unverified", "Read access works; edit access cannot be tested without changing something.");
+  } catch (error) {
+    if (error instanceof CfApiError && error.isMissingPermission) {
+      return check(probe, "missing", "Cloudflare refused the request (403). Add this permission to the token, with the host zone among its zone resources.");
+    }
+    if (error instanceof CfApiError && error.code === "custom_hostnames_not_enabled") {
+      return check(probe, "unverified", "The token is accepted, but Custom Hostnames is not turned on for the host zone yet (SSL/TLS > Custom Hostnames > Enable).");
+    }
+    return check(probe, "unverified", `The test call failed (${error instanceof CfApiError ? error.code : "unknown"}).`);
+  }
+}
+
+async function checkPermissions(client: CfClient, accountOk: boolean, ssl: SslTarget): Promise<PermissionCheck[]> {
   const accountProbes = PROBES.filter((p) => p.scope === "account");
-  const [zones, accountResults] = await Promise.all([
+  const [zones, accountResults, sslResult] = await Promise.all([
     probeZones(client),
     Promise.all(
       accountProbes.map((p) =>
         accountOk ? runProbe(p, client, undefined) : Promise.resolve(check(p, "unverified", "CF_ACCOUNT_ID is not set.")),
       ),
     ),
+    probeSsl(client, ssl),
   ]);
   const zoneProbes = PROBES.filter((p) => p.scope === "zone");
   const zoneResults = await Promise.all(
@@ -129,13 +157,19 @@ async function checkPermissions(client: CfClient, accountOk: boolean): Promise<P
     ),
   );
   const results = new Map<string, PermissionCheck>(
-    [zones.check, ...accountResults, ...zoneResults].map((r) => [r.name, r]),
+    [zones.check, ...accountResults, ...zoneResults, sslResult].map((r) => [r.name, r]),
   );
   // Keep the PRD order; the optional, never-probed permissions are filled in below.
   return PROBES.map((p) => results.get(p.name) ?? check(p, "unverified", "Only needed for external domains; not checked."));
 }
 
 healthRoutes.get("/", async (c) => {
+  // Is any external domain set up? Then the SSL permission is required and probed on its host zone.
+  const sslTarget: SslTarget = await c.env.DB
+    .prepare("SELECT host_zone_id FROM domains WHERE mode = 'external' AND host_zone_id IS NOT NULL ORDER BY created_at LIMIT 1")
+    .first<{ host_zone_id: string }>()
+    .then((row) => ({ zoneId: row?.host_zone_id ?? null, required: row !== null }))
+    .catch(() => ({ zoneId: null, required: false }));
   const [db, kv] = await Promise.all([
     binding("D1", () => c.env.DB.prepare("SELECT 1").first()),
     binding("KV", () => c.env.RELAY_ROUTES.get("__relay_health__")),
@@ -170,12 +204,12 @@ healthRoutes.get("/", async (c) => {
     } catch (error) {
       token = { ok: false, status: null, error: errorInfo(error) };
     }
-    if (token.ok) permissions = await checkPermissions(client, accountOk);
+    if (token.ok) permissions = await checkPermissions(client, accountOk, sslTarget);
   }
 
   if (permissions.length === 0) {
     // Token unusable: nothing could be tested.
-    permissions = PROBES.map((p) => check(p, "unverified", "Not tested: the API token is not usable."));
+    permissions = PROBES.map((p) => check(p.name === PERMISSIONS.sslEdit ? { ...p, required: sslTarget.required } : p, "unverified", "Not tested: the API token is not usable."));
   }
   const missing = permissions.filter((p) => p.status === "missing").map((p) => p.name);
   const permissionsOk = token.ok && !permissions.some((p) => p.required && p.status === "missing");

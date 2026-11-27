@@ -7,20 +7,19 @@
  *   re-describes a response the API already has.
  * - **View types** (`RouteView`, `CheckView`, `RouteDetailView`) are UI-only: they combine several
  *   responses into the shape the screens draw. They are never sent or received.
- * - **Planned features** (external domains / "Mode B", DNS record cards) have no endpoint yet. They are
- *   described at the bottom of this file as optional extensions; a server without them answers
- *   404 `not_found`, which the UI shows as "not available in this version yet".
+ * - **External domains (Mode B)** and the DNS records card are part of the API (shared schemas); a server that
+ *   does not have them answers 404 `not_found`, which the UI shows as "not available in this version yet".
  */
-import { deploymentDeleteResponseSchema, hostnameRemoveResponseSchema, routeDetailResponseSchema } from "@convex-relay/shared";
 import type {
   CheckItem as ApiCheckItem,
   DeploymentDetailResponse,
   DeploymentDto,
+  DnsRecordDto,
+  DnsRecordsCard,
   RouteCheckResponse,
   RouteDetailResponse,
   RouteDto,
 } from "@convex-relay/shared";
-import { z } from "zod";
 
 export type {
   ApiWarning,
@@ -34,6 +33,18 @@ export type {
   DeploymentDto,
   DeploymentHostnameDto,
   DeploymentListResponse,
+  DnsRecordPurpose,
+  DnsRecordsCard,
+  DnsRecordState,
+  DnsReminderRecord,
+  ExternalCheckInfo,
+  ExternalDomainCreateResponse,
+  ExternalDomainDto,
+  ExternalDomainListResponse,
+  HostZoneSetupResponse,
+  SetupCheckDto,
+  SetupCheckState,
+  SetupStep,
   DeploymentPatchResponse,
   EchOffResponse,
   EnvLines,
@@ -79,6 +90,12 @@ export type RouteView = RouteDto & {
 /** The keys of a health check row. They are the API's own check ids. */
 export type CheckKey = ApiCheckItem["id"];
 export const CHECK_KEYS: readonly CheckKey[] = ["registered", "custom_domain", "relay", "ech"];
+/** The rows of a Mode B route (external domain): the custom hostname, the CNAME, the certificate, then the same relay and ECH rows. */
+export const EXTERNAL_CHECK_KEYS: readonly CheckKey[] = ["registered", "custom_hostname", "hostname_dns", "certificate", "relay", "ech"];
+
+/** One record of the records card (an alias of the shared type, kept short for the screens). */
+export type DnsRecord = DnsRecordDto;
+export type ExternalDomain = import("@convex-relay/shared").ExternalDomainDto;
 
 /** One row of the health checklist, in the words of the UI (`pending` = "still waiting", not an API state). */
 export interface CheckView {
@@ -121,56 +138,3 @@ export interface DeploymentCreateRequest {
 
 export type DeploymentDetail = DeploymentDetailResponse["deployment"];
 
-// ---------------------------------------------------------------------------
-// Planned features (no endpoint in the API yet)
-// ---------------------------------------------------------------------------
-
-export const dnsRecordSchema = z.object({
-  id: z.string(),
-  /** traffic = CNAME to the fallback origin; cert = certificate validation TXT; ownership = ownership TXT. */
-  purpose: z.enum(["traffic", "cert", "ownership"]),
-  type: z.enum(["CNAME", "TXT"]),
-  /** Full record name, e.g. `shop.proxy.example.com` or `_acme-challenge.shop.proxy.example.com`. */
-  name: z.string(),
-  value: z.string(),
-  status: z.enum(["pending", "verified", "error"]),
-  detail: z.string().nullable().optional(),
-});
-export type DnsRecord = z.infer<typeof dnsRecordSchema>;
-
-export const dnsRecordsCardSchema = z.object({
-  /** The hostname the records are for. */
-  hostname: z.string(),
-  /** The domain at the external DNS provider (used to strip the suffix for providers that want relative names). */
-  domain: z.string(),
-  fallbackOrigin: z.string(),
-  records: z.array(dnsRecordSchema),
-});
-export type DnsRecordsCard = z.infer<typeof dnsRecordsCardSchema>;
-
-/** `GET /api/routes/:id` for a Mode B route would add the record card. Absent in every real response today. */
-export const routeDetailWireSchema = routeDetailResponseSchema.extend({ dnsRecords: dnsRecordsCardSchema.nullish() });
-
-/** Deleting a Mode B deployment would remind the owner of the records to remove (E15). Absent today. */
-export const deploymentDeleteWireSchema = deploymentDeleteResponseSchema.extend({ reminder: z.array(dnsRecordSchema).optional() });
-export const hostnameRemoveWireSchema = hostnameRemoveResponseSchema.extend({ reminder: z.array(dnsRecordSchema).optional() });
-
-export const externalDomainSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  hostZoneId: z.string(),
-  hostZoneName: z.string(),
-  /** Hostnames are built as <name>.<proxyBase>, e.g. proxy.example.org. */
-  proxyBase: z.string(),
-  routeCount: z.number(),
-  createdAt: z.string(),
-});
-export type ExternalDomain = z.infer<typeof externalDomainSchema>;
-export const externalDomainListSchema = z.object({
-  domains: z.array(externalDomainSchema),
-  /** Host-zone setup status (PRD F4): whether the one-time Cloudflare-for-SaaS setup is complete. */
-  hostZoneSetup: z
-    .array(z.object({ hostZoneId: z.string(), fallbackOriginActive: z.boolean(), routePresent: z.boolean() }))
-    .optional(),
-});
-export const externalDomainCreateSchema = z.object({ domain: externalDomainSchema });

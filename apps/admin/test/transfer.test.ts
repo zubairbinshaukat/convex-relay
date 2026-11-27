@@ -263,7 +263,7 @@ describe("POST /api/import?dryRun=1 (E17)", () => {
       "wrongkind.proxy.rulebox.org": "target_kind_mismatch",
       "x.proxy.nowhere.net": "domain_missing",
       "x.proxy.off.org": "domain_disabled",
-      "x.proxy.ext.org": "domain_unsupported_mode",
+      "x.proxy.ext.org": "domain_misconfigured", // an external domain without a host zone
       "elsewhere.example.com": "hostname_outside_domain",
       "bad_name.proxy.rulebox.org": "invalid_hostname", // hostnames are lower-cased by the schema
       "gamma.proxy.rulebox.org": "duplicate_in_document", // the SECOND gamma; the first one is the create

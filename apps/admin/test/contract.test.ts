@@ -14,7 +14,7 @@ import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportDocumentSchema, parseExact, type ExportDocument } from "@convex-relay/shared";
 import { ERR, GONE_CODES, WARN } from "../web/src/api/codes";
-import { ApiError, hasCode, isConflict, isGone, isRateLimited, isUnauthenticated, isUnavailable } from "../web/src/api/client";
+import { ApiError, hasCode, isConflict, isGone, isRateLimited, isUnauthenticated, isUnavailable, request } from "../web/src/api/client";
 import { api } from "../web/src/api/endpoints";
 import { applyImport, fetchRouteDetail, fetchRoutes } from "../web/src/api/loaders";
 import { routeViewsOf, toCheckViews } from "../web/src/api/views";
@@ -518,7 +518,7 @@ describe("Cloudflare failures and local development", () => {
   });
 
   it("a feature the server does not have yet is 404 `not_found`, which the dashboard shows as unavailable", async () => {
-    for (const run of [() => api.externalDomains.list(), () => api.externalDomains.create({ name: "x.dev", hostZoneId: Z1 }), () => api.externalDomains.remove("x")]) {
+    for (const run of [() => request("/api/planned-feature"), () => request("/api/planned-feature/x", { method: "DELETE" })]) {
       const error = await world.failure(run);
       expect([error.status, error.code]).toEqual([404, ERR.notFound]);
       expect(isUnavailable(error)).toBe(true);
@@ -607,6 +607,110 @@ describe("export and import", () => {
 // The codes and actions the UI knows really exist
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// External domains (Mode B)
+// ---------------------------------------------------------------------------------------------
+
+describe("external domains (Mode B): the dashboard's client parses every real answer", () => {
+  const CH = `/zones/${Z1}/custom_hostnames`;
+
+  async function addDomain(name = "customer-example.dev") {
+    const zone = (await api.zones.list()).zones.find((z) => z.name === "rulebox.org")!;
+    return (await world.exact(() => api.externalDomains.create({ name, hostZoneId: zone.id }))).domain;
+  }
+
+  it("lists, adds and removes an external domain, and maps the errors the form shows", async () => {
+    expect((await world.exact(() => api.externalDomains.list())).domains).toEqual([]);
+    const domain = await addDomain();
+    expect(domain).toMatchObject({ name: "customer-example.dev", proxyBase: "proxy.customer-example.dev", hostZoneName: "rulebox.org", routeCount: 0 });
+    expect((await world.exact(() => api.externalDomains.list())).domains).toEqual([domain]);
+
+    expect((await world.failure(() => api.externalDomains.create({ name: "com", hostZoneId: Z1 }))).code).toBe(ERR.invalidDomain);
+    expect((await world.failure(() => api.externalDomains.create({ name: "x.dev", hostZoneId: Z1, proxyBase: "proxy.other.dev" }))).code).toBe(ERR.invalidProxyBase);
+    expect((await world.failure(() => api.externalDomains.create({ name: "www.rulebox.org", hostZoneId: Z1 }))).code).toBe(ERR.domainInHostZone);
+    expect((await world.failure(() => api.externalDomains.create({ name: "customer-example.dev", hostZoneId: Z1 }))).code).toBe(ERR.domainNameTaken);
+
+    expect(await world.exact(() => api.externalDomains.remove(domain.id))).toEqual({ deleted: true, id: domain.id, name: "customer-example.dev" });
+  });
+
+  it("parses the host zone checklist before and after the domain exists", async () => {
+    const domain = await addDomain();
+    world.cf.addDnsRecord({ zoneId: Z1, name: "saas.rulebox.org", type: "AAAA", content: "100::", proxied: true });
+    world.cf.addRoute(Z1, `*.${domain.proxyBase}/*`, "relay");
+    const after = await world.exact(() => api.externalDomains.setup(domain.id));
+    expect(after).toMatchObject({ ready: true, fallbackOrigin: "saas.rulebox.org", relayPattern: `*.${domain.proxyBase}/*` });
+    const before = await world.exact(() => api.externalDomains.setupFor(Z1, domain.proxyBase));
+    expect(before.checks.map((c) => c.state)).toEqual(after.checks.map((c) => c.state));
+    expect(after.steps.length).toBeGreaterThan(3);
+  });
+
+  it("creates an app on the external domain: pending_dns, a records card, health rows of the external flow", async () => {
+    const domain = await addDomain();
+    const created = await world.exact(() => api.deployments.create({ domainId: domain.id, name: "quiz", target: "gallant-civet-568", includeSite: true }));
+    expect(created.routes.map((r) => [r.status, r.cfResourceType])).toEqual([["pending_dns", "custom_hostname"], ["pending_dns", "custom_hostname"]]);
+
+    // fetchRouteDetail composes several calls (each parsed with its schema by the client): check the view the screens draw.
+    const detail = await fetchRouteDetail(created.routes[0]!.id);
+    expect(detail.dnsRecords).toMatchObject({ hostname: "quiz.proxy.customer-example.dev", certificateMethod: "http" });
+    expect(detail.dnsRecords!.records.map((r) => [r.purpose, r.type, r.required, r.status])).toEqual([["traffic", "CNAME", true, "pending"], ["ownership", "TXT", false, "pending"]]);
+    expect(detail.checks.map((c) => [c.key, c.state])).toEqual([
+      ["registered", "ok"],
+      ["custom_hostname", "ok"],
+      ["hostname_dns", "pending"], // fails while waiting = "Waiting" in the UI, not "Needs attention"
+      ["certificate", "pending"],
+      ["relay", "pending"],
+      ["ech", "ok"],
+    ]);
+    expect(detail.check?.reminderDue).toBe(false);
+    expect(detail.check?.external).toMatchObject({ hostnameStatus: "pending", refreshed: false });
+
+    // the owner added the CNAME: Cloudflare validates it, the certificate follows, the relay answers
+    world.cf.activateCustomHostname("quiz.proxy.customer-example.dev");
+    const live = await fetchRouteDetail(created.routes[0]!.id);
+    expect(live.route.status).toBe("active");
+    expect(live.dnsRecords!.records.every((r) => r.status === "verified")).toBe(true);
+  });
+
+  it("the Re-check call asks Cloudflare to restart validation (refresh=1) and the answer parses", async () => {
+    const domain = await addDomain();
+    const created = await createExternalApp(domain.id);
+    const answer = await world.exact(() => api.routes.check(created.routes[0]!.id, { refresh: true }));
+    expect(answer.external).toMatchObject({ refreshed: true });
+    expect(world.log.some((l) => l.method === "POST" && l.path.endsWith("/check") && l.status === 200)).toBe(true);
+    expect(world.cf.refreshCount("quiz.proxy.customer-example.dev")).toBe(1);
+  });
+
+  async function createExternalApp(domainId: string) {
+    return api.deployments.create({ domainId, name: "quiz", target: "gallant-civet-568", includeSite: true });
+  }
+
+  it("deleting gives the E15 reminder, for a whole deployment and for one alias", async () => {
+    const domain = await addDomain();
+    const created = await createExternalApp(domain.id);
+    await api.deployments.addHostname(created.group, { domainId: domain.id, name: "beta" });
+    const removed = await world.exact(() => api.deployments.removeHostname(created.group, "beta.proxy.customer-example.dev"));
+    expect(removed.reminder.map((r) => r.name)).toContain("beta.proxy.customer-example.dev");
+    const deleted = await world.exact(() => api.deployments.remove(created.group));
+    expect(deleted.reminder.map((r) => [r.type, r.name])).toContainEqual(["CNAME", "quiz.proxy.customer-example.dev"]);
+    expect(deleted.reminder.every((r) => r.note.length > 0)).toBe(true);
+  });
+
+  it("maps the create errors the add drawer reacts to: host zone not ready, Custom Hostnames off, rejected name, existing hostname", async () => {
+    const domain = await addDomain();
+    world.cf.setFallbackOrigin(Z1, null);
+    expect((await world.failure(() => createExternalApp(domain.id))).code).toBe(ERR.hostZoneNotReady);
+    world.cf.setFallbackOrigin(Z1, "saas.rulebox.org");
+    world.cf.failOn("POST", CH, 400, "Custom hostnames ending in example.com are prohibited.", { code: 1411 });
+    expect((await world.failure(() => createExternalApp(domain.id))).code).toBe(ERR.hostnameRejected);
+    world.cf.clearFail("POST", CH);
+    world.cf.disableCustomHostnames(Z1);
+    expect((await world.failure(() => createExternalApp(domain.id))).code).toBe(ERR.customHostnamesNotEnabled);
+  });
+
+  it("a server without external domains answers 404 not_found, which the dashboard shows as unavailable", async () => {
+    expect(isUnavailable(await world.failure(() => request("/api/external-domains-v2")))).toBe(true);
+  });
+});
 describe("every code and action the UI maps is one the API can emit", () => {
   it("each code in ERR and WARN occurs in the Worker's source", () => {
     const missing = [...Object.values(ERR), ...Object.values(WARN)].filter((code) => !new RegExp(`["'\`]${code}["'\`]`).test(SOURCE_TEXT));

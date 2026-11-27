@@ -20,6 +20,8 @@ import { ErrorMessage } from "../../ui/Errors";
 import { Jargon } from "../../ui/Popover";
 import { Callout, Field, Input, Pill } from "../../ui/primitives";
 import { Celebration, RequestPath, Stepper, softBreaks } from "../../ui/visuals";
+import { HostZoneChecklist } from "../external/HostZoneChecklist";
+import { DnsRecordsPanel } from "./DnsRecordsPanel";
 import { useDomainChoices } from "./useDomainChoices";
 import { HealthChecklist } from "./HealthChecklist";
 
@@ -185,7 +187,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
           </>
         }
       >
-        <Progress created={created} />
+        <Progress created={created} nav={nav} />
       </Dialog>
     );
   }
@@ -240,7 +242,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
       {serverError ? <ServerError error={serverError} onOpenExisting={(host) => {
         const hit = routes.data?.routes.find((r) => r.hostname === host);
         if (hit) nav.open({ type: "route", id: hit.id });
-      }} previewHost={preview.ok ? preview.cloud : null} /> : null}
+      }} onOpenDomains={() => nav.goSection("domains")} previewHost={preview.ok ? preview.cloud : null} /> : null}
 
       <div key={step} className="anim-rise">
         {step === 0 ? (
@@ -269,6 +271,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
               </fieldset>
             )}
             {domain?.ech === "on" ? <Callout tone="warn">{S.routes.add.domainEchWarn(domain.name)}</Callout> : null}
+            {domain?.mode === "external" ? <HostZoneChecklist key={domain.id} source={{ domainId: domain.id }} autoRun heading={S.domains.setup.forDomain(domain.name)} /> : null}
           </section>
         ) : null}
 
@@ -381,7 +384,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
   );
 }
 
-function ServerError({ error, previewHost, onOpenExisting }: { error: ApiError; previewHost: string | null; onOpenExisting: (host: string) => void }) {
+function ServerError({ error, previewHost, onOpenExisting, onOpenDomains }: { error: ApiError; previewHost: string | null; onOpenExisting: (host: string) => void; onOpenDomains: () => void }) {
   return (
     <div className="anim-wiggle mb-5 space-y-2">
       <Callout tone="bad" urgent title={S.routes.add.createFailed}>
@@ -390,22 +393,37 @@ function ServerError({ error, previewHost, onOpenExisting }: { error: ApiError; 
         {error.code === ERR.hostnameTaken && previewHost ? (
           <Button size="sm" className="mt-2" onClick={() => onOpenExisting(previewHost)}>{S.routes.add.openExisting}</Button>
         ) : null}
+        {error.code === ERR.hostZoneNotReady || error.code === ERR.customHostnamesNotEnabled ? (
+          <Button size="sm" className="mt-2" onClick={onOpenDomains}>{S.routes.add.openChecklist}</Button>
+        ) : null}
       </Callout>
     </div>
   );
 }
 
 /** Live checklist after Create. Polls like the rest of the app (15 s, then 5 min) and survives closing the drawer. */
-function Progress({ created }: { created: DeploymentCreateResponse }) {
+function Progress({ created, nav }: { created: DeploymentCreateResponse; nav: LocationApi }) {
   const first = created.routes[0]!;
   const detail = useRouteDetail(first.id);
   const route = detail.data?.route ?? first;
-  const checks: CheckView[] = detail.data?.checks ?? [
-    { key: "registered", state: "ok", at: null, detail: null },
-    { key: "custom_domain", state: "pending", at: null, detail: null },
-    { key: "relay", state: "pending", at: null, detail: null },
-    { key: "ech", state: "unknown", at: null, detail: null },
-  ];
+  const external = first.cfResourceType === "custom_hostname";
+  const checks: CheckView[] =
+    detail.data?.checks ??
+    (external
+      ? [
+          { key: "registered", state: "ok", at: null, detail: null },
+          { key: "custom_hostname", state: "ok", at: null, detail: null },
+          { key: "hostname_dns", state: "pending", at: null, detail: null },
+          { key: "certificate", state: "pending", at: null, detail: null },
+          { key: "relay", state: "pending", at: null, detail: null },
+          { key: "ech", state: "unknown", at: null, detail: null },
+        ]
+      : [
+          { key: "registered", state: "ok", at: null, detail: null },
+          { key: "custom_domain", state: "pending", at: null, detail: null },
+          { key: "relay", state: "pending", at: null, detail: null },
+          { key: "ech", state: "unknown", at: null, detail: null },
+        ]);
   const done = route.status === "active";
   const site = created.routes.find((r) => r.kind === "site");
   const lines = envLines(first.hostname, site?.hostname ?? null);
@@ -425,6 +443,7 @@ function Progress({ created }: { created: DeploymentCreateResponse }) {
           </div>
         </div>
       )}
+      {detail.data?.dnsRecords && !done ? <DnsRecordsPanel card={detail.data.dnsRecords} status={route.status} reminderDue={detail.data.check?.reminderDue === true} onGuide={() => nav.open({ type: "guide", routeId: first.id })} /> : null}
       <HealthChecklist checks={checks} label={S.routes.detail.healthTitle} />
       <p className="text-sm text-muted">{created.note}</p>
       {created.warnings.map((w) => <Callout key={w.code} tone="warn">{w.message}</Callout>)}
