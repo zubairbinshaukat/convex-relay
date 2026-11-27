@@ -15,5 +15,6 @@ PASSTHROUGH_ZONE = ""
 
 [[kv_namespaces]]
 binding = "RELAY_ROUTES"
+# REPLACE_ME: paste the id printed by `wrangler kv namespace create RELAY_ROUTES`.
 # Local dev and tests use a simulated KV and ignore this value.
 id = "REPLACE_ME"
