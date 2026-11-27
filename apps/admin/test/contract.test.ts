@@ -630,7 +630,7 @@ describe("external domains (Mode B): the dashboard's client parses every real an
     expect((await world.failure(() => api.externalDomains.create({ name: "www.rulebox.org", hostZoneId: Z1 }))).code).toBe(ERR.domainInHostZone);
     expect((await world.failure(() => api.externalDomains.create({ name: "customer-example.dev", hostZoneId: Z1 }))).code).toBe(ERR.domainNameTaken);
 
-    expect(await world.exact(() => api.externalDomains.remove(domain.id))).toEqual({ deleted: true, id: domain.id, name: "customer-example.dev" });
+    expect(await world.exact(() => api.externalDomains.remove(domain.id))).toEqual({ deleted: true, id: domain.id, name: "customer-example.dev", routeDeleted: true });
   });
 
   it("parses the host zone checklist before and after the domain exists", async () => {

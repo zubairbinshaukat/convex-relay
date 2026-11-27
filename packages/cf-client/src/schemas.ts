@@ -149,6 +149,15 @@ export interface FallbackOrigin {
   errors: string[];
 }
 
+/** `POST /zones/{zone}/workers/routes` answers the new route (`result.id`). */
+export interface CreateWorkersRouteInput {
+  zoneId: string;
+  /** Route pattern such as `*.proxy.example.com/*`. */
+  pattern: string;
+  /** Worker the route sends traffic to. */
+  script: string;
+}
+
 export interface WorkersRoute {
   id: string;
   pattern: string;

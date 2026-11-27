@@ -124,7 +124,7 @@ function steps(input: SetupInput, fallback: string): SetupStep[] {
     {
       id: "route",
       title: "Send custom hostname traffic to the relay",
-      detail: `Workers & Pages > ${input.relayService} > Settings > Domains & Routes > Add > Route (or ${zone} > Workers Routes). If Cloudflare refuses a pattern outside the zone, add one route per hostname instead (for example quiz.${input.proxyBase}/*), or the catch-all */* together with the relay variables PASSTHROUGH_UNKNOWN=true and PASSTHROUGH_ZONE=${zone}.`,
+      detail: `The admin creates this route itself when you add the domain, and deletes it when you remove the domain (press Recreate route on the Domains screen if it is missing). To do it by hand: Workers & Pages > ${input.relayService} > Settings > Domains & Routes > Add > Route (or ${zone} > Workers Routes). If Cloudflare refuses a pattern outside the zone, add one route per hostname instead (for example quiz.${input.proxyBase}/*), or the catch-all */* together with the relay variables PASSTHROUGH_UNKNOWN=true and PASSTHROUGH_ZONE=${zone}.`,
       values: [
         { label: "Route", value: relayPatternFor(input.proxyBase) },
         { label: "Worker", value: input.relayService },
@@ -252,7 +252,7 @@ export async function readHostZoneSetup(client: CfClient, input: SetupInput): Pr
           "Relay Worker receives custom hostname traffic",
           "fail",
           missing.result.covered ? null : missing.result.reason,
-          `Add a Workers route ${pattern} for the Worker ${input.relayService} on ${input.hostZoneName} (Workers & Pages > ${input.relayService} > Settings > Domains & Routes > Add > Route). Without it the hostnames reach Cloudflare but the relay never sees them.`,
+          `Press Recreate route on the Domains screen (the admin then creates ${pattern} for the Worker ${input.relayService} on ${input.hostZoneName}), or add it by hand in Workers & Pages > ${input.relayService} > Settings > Domains & Routes. Without it the hostnames reach Cloudflare but the relay never sees them.`,
           README(4),
         ),
       );

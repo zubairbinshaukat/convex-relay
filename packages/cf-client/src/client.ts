@@ -13,6 +13,7 @@ import {
   zoneSchema,
   type Account,
   type CreateCustomHostnameInput,
+  type CreateWorkersRouteInput,
   type CustomHostname,
   type CustomHostnameValidationRecord,
   type DcvMethod,
@@ -424,6 +425,32 @@ export class CfClient {
       permissions: [PERMISSIONS.workersRoutesEdit],
     });
     return this.#parse("listWorkersRoutes", workersRouteSchema.array(), result).map((r) => ({ id: r.id, pattern: r.pattern, script: r.script ?? null }));
+  }
+
+  /**
+   * `POST /zones/{zoneId}/workers/routes {pattern, script}`. A pattern Cloudflare refuses (outside the zone, invalid, already
+   * taken) is a 4xx `cloudflare_error` / `conflict`; callers tell those apart from a missing permission.
+   */
+  async createWorkersRoute(input: CreateWorkersRouteInput): Promise<WorkersRoute> {
+    const { result } = await this.#request({
+      operation: "createWorkersRoute",
+      method: "POST",
+      path: `/zones/${encodeURIComponent(input.zoneId)}/workers/routes`,
+      body: { pattern: input.pattern, script: input.script },
+      permissions: [PERMISSIONS.workersRoutesEdit],
+    });
+    const r = this.#parse("createWorkersRoute", workersRouteSchema, result);
+    return { id: r.id, pattern: r.pattern ?? input.pattern, script: r.script ?? input.script };
+  }
+
+  /** `DELETE /zones/{zoneId}/workers/routes/{routeId}`. Throws `not_found` when it is already gone. */
+  async deleteWorkersRoute(zoneId: string, routeId: string): Promise<void> {
+    await this.#request({
+      operation: "deleteWorkersRoute",
+      method: "DELETE",
+      path: `/zones/${encodeURIComponent(zoneId)}/workers/routes/${encodeURIComponent(routeId)}`,
+      permissions: [PERMISSIONS.workersRoutesEdit],
+    });
   }
 
   #parse<T>(operation: string, schema: z.ZodType<T>, value: unknown): T {

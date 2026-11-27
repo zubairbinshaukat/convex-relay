@@ -455,6 +455,22 @@ export const hostZoneSetupQuerySchema = z.strictObject({
   proxyBase: z.string().trim().toLowerCase().max(MAX_HOSTNAME_LENGTH).refine(isValidHostname, { message: "Not a valid hostname." }),
 });
 
+/**
+ * The Worker route `*.<proxyBase>/*` -> relay that the admin creates on the host zone (PRD 3.3.1).
+ * `present`: the stored route exists at Cloudflare. `missing`: nothing makes the relay answer for this base. `manual`: no route of
+ * ours, but another relay route covers the base (for example the catch-all fallback). `unknown`: Cloudflare could not be read.
+ */
+export type ExternalRouteState = "present" | "missing" | "manual" | "unknown";
+
+export interface ExternalRouteDto {
+  state: ExternalRouteState;
+  /** The pattern the admin manages for this domain (`*.proxy.example.com/*`). */
+  pattern: string;
+  /** Id of the stored route; `null` when the admin manages none. */
+  id: string | null;
+  detail: string | null;
+}
+
 export interface ExternalDomainDto {
   id: string;
   name: string;
@@ -464,6 +480,8 @@ export interface ExternalDomainDto {
   /** Name of the host zone; `null` when it is no longer a domain of this panel. */
   hostZoneName: string | null;
   routeCount: number;
+  /** Worker route of this domain on the host zone. The list reads it live (one Cloudflare call per host zone). */
+  route: ExternalRouteDto;
   createdAt: string;
   updatedAt: string;
 }
@@ -472,14 +490,28 @@ export interface ExternalDomainListResponse {
   domains: ExternalDomainDto[];
 }
 
+/**
+ * `warnings` carries `route_pattern_rejected` when Cloudflare refused the route pattern: the domain is added without a managed
+ * route and the owner can use the catch-all fallback from the README, or retry with `POST /api/external-domains/:id/route`.
+ */
 export interface ExternalDomainCreateResponse {
   domain: ExternalDomainDto;
+  warnings: ApiWarning[];
+}
+
+/** `POST /api/external-domains/:id/route`: `changed` is false when the route already existed. */
+export interface ExternalDomainRouteResponse {
+  domain: ExternalDomainDto;
+  changed: boolean;
+  warnings: ApiWarning[];
 }
 
 export interface ExternalDomainDeleteResponse {
   deleted: true;
   id: string;
   name: string;
+  /** True when the managed Worker route was deleted with the domain. */
+  routeDeleted: boolean;
 }
 
 export type SetupCheckState = "pass" | "fail" | "warn" | "unknown";

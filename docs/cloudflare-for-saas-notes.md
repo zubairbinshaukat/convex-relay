@@ -75,6 +75,10 @@ Read on **2026-11-27** from developers.cloudflare.com (the site serves a Markdow
 6. **Fallback origin name.** PRD fixes `saas.<host-zone>`; the docs allow any proxied record. The admin reads the real fallback origin and uses it as the CNAME target; `saas` stays the recommended name.
 7. **Zone-name restriction / reserved names**: not in the PRD; added as validation (an external domain inside the host zone is refused; the real API's refusal of `example.*` and reserved TLDs is mapped to a readable message).
 
+## Automatic route per external domain (PRD 3.3.1, added later the same day)
+
+The admin creates `*.<proxy base>/*` -> relay with `POST /zones/{zone}/workers/routes` (body `{pattern, script}`; Workers Routes Edit) when an external domain is added and deletes it with `DELETE .../routes/{id}` when the domain is removed. Cloudflare's routes page says patterns "must include your zone" while the SaaS pages show foreign hostnames as route patterns; a wildcard for a foreign base is shown nowhere, so Cloudflare may refuse it. The admin then adds the domain without a route, shows Cloudflare's message and offers the documented `*/*` fallback, and the Domains screen has Recreate route. Which patterns the API really accepts is the first thing a real account will confirm.
+
 ## Not verifiable without an account (so assumed, and flagged in the code and README)
 
 - The exact error Cloudflare returns when Custom Hostnames is not enabled (assumed 403 with API code 1404, the "no quota allocated" row).

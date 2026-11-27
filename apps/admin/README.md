@@ -385,9 +385,10 @@ admin only **reads** it. `CfClient` has `setFallbackOrigin` / `deleteFallbackOri
 
 | Method | Path | Body / query | Response |
 |---|---|---|---|
-| GET | `/api/external-domains` | | `{ domains: [{ id, name, proxyBase, hostZoneId, hostZoneName, routeCount, createdAt, updatedAt }] }`. Stored data only, no Cloudflare call. |
-| POST | `/api/external-domains` | `{ name, hostZoneId, proxyBase? }` | 201 `{ domain }`. `hostZoneId` must be an **enabled Cloudflare-mode** domain of this panel. `proxyBase` defaults to `proxy.<name>` (or `<name>` when it already starts with `proxy.`) and must be the domain or inside it. 400 `invalid_domain` (not a domain, an IP, one label: addresses are always **subdomains**, a CNAME cannot live at the apex), `invalid_proxy_base`, `domain_in_host_zone` (inside the host zone: use Mode A); 409 `domain_name_taken`, `host_zone_disabled`; 404 `host_zone_not_found`. |
-| DELETE | `/api/external-domains/:id` | | `{ deleted: true, id, name }`. 409 `domain_has_routes` while any route uses it. |
+| GET | `/api/external-domains` | | `{ domains: [{ id, name, proxyBase, hostZoneId, hostZoneName, routeCount, route: { state: present|missing|manual|unknown, pattern, id, detail }, createdAt, updatedAt }] }`. One `GET /zones/{host}/workers/routes` per distinct host zone for the route state (a failed read gives `unknown`; the list never fails because of it). |
+| POST | `/api/external-domains` | `{ name, hostZoneId, proxyBase? }` | 201 `{ domain, warnings }`; creates the Worker route `*.<proxyBase>/*` -> relay via `POST /zones/{host}/workers/routes` and stores its id (`domains.route_id`). A pattern Cloudflare refuses still adds the domain (`warnings: route_pattern_rejected`, `domain.route.state: "missing"`); a missing token permission or a rate limit adds nothing. An identical route to the relay is adopted. A failing database write deletes the route again. `hostZoneId` must be an **enabled Cloudflare-mode** domain of this panel. `proxyBase` defaults to `proxy.<name>` (or `<name>` when it already starts with `proxy.`) and must be the domain or inside it. 400 `invalid_domain` (not a domain, an IP, one label: addresses are always **subdomains**, a CNAME cannot live at the apex), `invalid_proxy_base`, `domain_in_host_zone` (inside the host zone: use Mode A); 409 `domain_name_taken`, `host_zone_disabled`; 404 `host_zone_not_found`. |
+| POST | `/api/external-domains/:id/route` | `{}` | **Recreate route** (PRD 3.3.1): `{ domain, changed, warnings }`. Creates `*.<proxyBase>/*` -> relay on the host zone when it is missing; `changed: false` when it is already there or Cloudflare still refuses (then `warnings` has `route_pattern_rejected`). |
+| DELETE | `/api/external-domains/:id` | | `{ deleted: true, id, name, routeDeleted }`. Deletes the managed Worker route first (already gone = fine; a failure keeps the domain, `details.stage = "route"`). 409 `domain_has_routes` while any route uses it. |
 | GET | `/api/external-domains/:id/setup` | | the host zone checklist (below) for that domain |
 | GET | `/api/external-domains/setup` | `hostZoneId`, `proxyBase` (both required) | the same checklist before the domain exists |
 
@@ -428,8 +429,10 @@ aliases, primary, group target, export/import):
 validation restart / with the relay fetch); route detail 5; delete a pair 9; delete a full deployment of 5 hostnames (10 custom
 hostnames) 33 (13 D1, 10 KV, 10 Cloudflare); host zone checklist 8 (5 Cloudflare reads).
 
-Migration: none. `domains.mode = 'external'` with `host_zone_id` and `proxy_base` already existed (migration 0001), and everything
-that changes (hostname status, records) is read live from Cloudflare.
+Migration `0005_external_domain_route.sql`: `domains.route_id TEXT` (the managed Worker route; NULL = none). Everything else
+that changes (hostname status, records, route state) is read live from Cloudflare. Apply it with `pnpm db:migrate` locally and
+`wrangler d1 migrations apply relay_db --remote` for the real database. Only the per-domain route is managed by the admin; the rest of the
+host zone setup stays read-only.
 ## Deploy by hand (nothing here is run for you)
 
 1. `npx wrangler login`

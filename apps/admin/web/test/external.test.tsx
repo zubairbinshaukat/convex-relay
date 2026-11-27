@@ -40,7 +40,7 @@ describe("external domains list and host zone checklist (F4)", () => {
     expect(items.map((li) => li.getAttribute("data-state"))).toEqual(["pass", "pass", "pass", "pass", "pass", "pass"]);
     await user.click(within(card).getByText("Show the exact steps and values"));
     expect(within(card).getByText("100::")).toBeInTheDocument();
-    expect(within(card).getByText("*.proxy.quizapp.example.org/*")).toBeInTheDocument();
+    expect(within(card).getAllByText("*.proxy.quizapp.example.org/*").length).toBeGreaterThan(1); // the route status and the step
     expect(within(card).getAllByRole("button", { name: /^Copy/ }).length).toBeGreaterThan(5);
   });
 
@@ -224,5 +224,63 @@ describe("the records card of an external app (PRD 3.2)", () => {
       expect.stringContaining("_cf-custom-hostname.booking.proxy.myapp.dev"),
     ]);
     expect(server.state.routes.some((r) => r.id === route.id)).toBe(false);
+  });
+});
+
+describe("the relay route of an external domain (PRD 3.3.1)", () => {
+  it("shows the route status of each domain in words", async () => {
+    const { user } = mountApp("demo");
+    await loginAsDemo(user);
+    window.location.hash = "#domains";
+    const card = (await screen.findByRole("heading", { name: "quizapp.example.org" })).closest("div[aria-label]") as HTMLElement;
+    expect(await within(card).findByText("Route in place")).toBeInTheDocument();
+    expect(within(card).getByText("*.proxy.quizapp.example.org/*")).toBeInTheDocument();
+    expect(within(card).queryByRole("button", { name: /Recreate the relay route/ })).not.toBeInTheDocument();
+  });
+
+  it("a deleted route shows as missing and Recreate route puts it back", async () => {
+    const { user, server } = mountApp("demo");
+    await loginAsDemo(user);
+    server.controls.deleteExternalRoute("quizapp.example.org");
+    window.location.hash = "#domains";
+    const card = (await screen.findByRole("heading", { name: "quizapp.example.org" })).closest("div[aria-label]") as HTMLElement;
+    expect(await within(card).findByText("Route missing")).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Recreate the relay route of quizapp.example.org" }));
+    expect(await within(card).findByText("Route in place")).toBeInTheDocument();
+    expect(server.state.audit.some((a) => a.action === "external_domain.route")).toBe(true);
+  });
+
+  it("adding a domain whose route Cloudflare refuses still adds it, explains the refusal and offers the */* fallback", async () => {
+    const { user, server } = mountApp("demo");
+    await loginAsDemo(user);
+    window.location.hash = "#domains";
+    await user.click(await screen.findByRole("button", { name: "Connect your own domain" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText(/^Your domain/), "shop-example.dev");
+    await user.selectOptions(within(dialog).getByLabelText(/^Host zone/), "example.net");
+    await user.click(within(dialog).getByRole("button", { name: "Add domain" }));
+    expect(await within(dialog).findByText("Cloudflare did not accept the route")).toBeInTheDocument();
+    expect(within(dialog).getByText(/Route pattern must include your zone name/)).toBeInTheDocument();
+    expect(within(dialog).getByText("One-time fallback")).toBeInTheDocument();
+    expect(within(dialog).getByText(/PASSTHROUGH_ZONE/)).toBeInTheDocument();
+    expect(server.state.external.find((d) => d.name === "shop-example.dev")!.route.state).toBe("missing");
+  });
+
+  it("a successful add says which route the admin created; removing the domain deletes it", async () => {
+    const { user, server } = mountApp("demo");
+    await loginAsDemo(user);
+    window.location.hash = "#domains";
+    await user.click(await screen.findByRole("button", { name: "Connect your own domain" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText(/^Your domain/), "fine-example.dev");
+    await user.click(within(dialog).getByRole("button", { name: "Add domain" }));
+    expect(await within(dialog).findByText("The admin created the route *.proxy.fine-example.dev/* on the host zone.")).toBeInTheDocument();
+    await user.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    const card = (await screen.findByRole("heading", { name: "fine-example.dev" })).closest("div[aria-label]") as HTMLElement;
+    await user.click(within(card).getByRole("button", { name: "Remove domain fine-example.dev" }));
+    const confirm = (await screen.findAllByRole("dialog")).at(-1)!;
+    expect(within(confirm).getByText(/deletes its relay route on the host zone/)).toBeInTheDocument();
+    await user.click(within(confirm).getByRole("button", { name: "Remove domain" }));
+    await waitFor(() => expect(server.state.external.map((d) => d.name)).not.toContain("fine-example.dev"));
   });
 });

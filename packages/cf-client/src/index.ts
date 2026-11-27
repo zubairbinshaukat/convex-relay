@@ -3,6 +3,7 @@ export { CfClient, PERMISSIONS, type CfClientOptions } from "./client.js";
 export type {
   Account,
   CreateCustomHostnameInput,
+  CreateWorkersRouteInput,
   CustomHostname,
   CustomHostnameValidationRecord,
   DcvMethod,

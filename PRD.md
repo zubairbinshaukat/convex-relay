@@ -256,6 +256,33 @@ Each domain registered in the panel has a `mode`.
 
 
 
+\### 3.3.1 Automatic route management for external domains
+
+(Added 27 Nov 2026.)
+
+\- On "Add external domain", admin creates Worker route
+
+&#x20; `\*.<proxy\_base>/\*` → relay on the host zone via
+
+&#x20; `POST /zones/{host\_zone\_id}/workers/routes`.
+
+\- Store `route\_id` on the domain row; delete the route when the domain is removed.
+
+\- If the API rejects the pattern, show a clear message and offer the
+
+&#x20; `\*/\*` + passthrough fallback (one-time, documented in README).
+
+\- Domains page shows route status per external domain (present / missing)
+
+&#x20; with a "Recreate route" button.
+
+\- Implemented in M5 as: migration `0005` (`domains.route\_id`); a refused pattern still adds the domain (warning
+
+&#x20; `route\_pattern\_rejected`, state `missing`); `POST /api/external-domains/:id/route` is the Recreate route action;
+
+&#x20; an identical existing route is adopted; the state is also `manual` when another relay route (the fallback) covers the base;
+
+&#x20; one route per address base (409 `proxy\_base\_taken`). The rest of the host zone setup stays read-only.
 \### 3.4 Hostname scheme (default, configurable)
 
 For each Convex deployment, two routes are created together:

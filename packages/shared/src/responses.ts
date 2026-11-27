@@ -24,6 +24,8 @@ import type {
   ExternalDomainDeleteResponse,
   ExternalDomainDto,
   ExternalDomainListResponse,
+  ExternalDomainRouteResponse,
+  ExternalRouteDto,
   HealthResponse,
   HostZoneSetupResponse,
   SetupCheckDto,
@@ -205,6 +207,12 @@ export const dnsRecordsCardSchema = z.object({
 });
 export const dnsReminderRecordSchema = z.object({ type: z.enum(["CNAME", "TXT"]), name: z.string(), note: z.string() });
 
+export const externalRouteSchema = z.object({
+  state: z.enum(["present", "missing", "manual", "unknown"]),
+  pattern: z.string(),
+  id: z.string().nullable(),
+  detail: z.string().nullable(),
+});
 export const externalDomainSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -212,12 +220,14 @@ export const externalDomainSchema = z.object({
   hostZoneId: z.string(),
   hostZoneName: z.string().nullable(),
   routeCount: z.number(),
+  route: externalRouteSchema,
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 export const externalDomainListResponseSchema = z.object({ domains: z.array(externalDomainSchema) });
-export const externalDomainCreateResponseSchema = z.object({ domain: externalDomainSchema });
-export const externalDomainDeleteResponseSchema = z.object({ deleted: z.literal(true), id: z.string(), name: z.string() });
+export const externalDomainCreateResponseSchema = z.object({ domain: externalDomainSchema, warnings: z.array(apiWarningSchema) });
+export const externalDomainRouteResponseSchema = z.object({ domain: externalDomainSchema, changed: z.boolean(), warnings: z.array(apiWarningSchema) });
+export const externalDomainDeleteResponseSchema = z.object({ deleted: z.literal(true), id: z.string(), name: z.string(), routeDeleted: z.boolean() });
 
 export const setupCheckSchema = z.object({
   id: z.enum(["token_permission", "custom_hostnames_enabled", "fallback_origin", "fallback_record", "relay_route", "host_zone_ech"]),
@@ -522,6 +532,8 @@ export type SchemaChecks = [
   Assert<Same<Out<typeof externalDomainSchema>, ExternalDomainDto>>,
   Assert<Same<Out<typeof externalDomainListResponseSchema>, ExternalDomainListResponse>>,
   Assert<Same<Out<typeof externalDomainCreateResponseSchema>, ExternalDomainCreateResponse>>,
+  Assert<Same<Out<typeof externalDomainRouteResponseSchema>, ExternalDomainRouteResponse>>,
+  Assert<Same<Out<typeof externalRouteSchema>, ExternalRouteDto>>,
   Assert<Same<Out<typeof externalDomainDeleteResponseSchema>, ExternalDomainDeleteResponse>>,
   Assert<Same<Out<typeof setupCheckSchema>, SetupCheckDto>>,
   Assert<Same<Out<typeof setupStepSchema>, SetupStep>>,

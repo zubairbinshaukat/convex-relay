@@ -48,7 +48,7 @@ Setup of the host zone: see [README → External domains](../README.md#external-
 | Custom Hostnames is turned on | The zone answers "no custom hostname quota" (403, code 1404). Turn it on in SSL/TLS → Custom Hostnames → Enable (payment details are needed even for the free 100). |
 | Fallback origin is set and active | Set `saas.<host zone>` as the fallback origin and wait for **Active**. If it stays *pending deployment*, its DNS record is missing or not proxied. |
 | Placeholder DNS record is proxied | Add `AAAA saas 100::` and switch the Proxy status on (orange cloud). |
-| Relay Worker receives custom hostname traffic | Add the Workers route of step 4 for the relay. With only a bypass (no-Worker) route or a route to another Worker the relay never sees the requests. |
+| Relay Worker receives custom hostname traffic | Press **Recreate route** on the Domains screen (the admin creates `*.<base>/*` -> relay). If Cloudflare refuses the pattern ("must include your zone name" or similar), use the catch-all `*/*` fallback of step 4 (with `PASSTHROUGH_UNKNOWN` and `PASSTHROUGH_ZONE`) or one route per address. With only a bypass (no-Worker) route or a route to another Worker the relay never sees the requests. |
 | ECH is off for the host zone (warning) | Your CNAME leads to the host zone's fallback origin, so its ECH setting applies to your addresses. Turn it off on the Domains screen. |
 
 **An address is not working**

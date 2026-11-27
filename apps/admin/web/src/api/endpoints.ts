@@ -11,6 +11,7 @@ import {
   externalDomainCreateResponseSchema,
   externalDomainDeleteResponseSchema,
   externalDomainListResponseSchema,
+  externalDomainRouteResponseSchema,
   healthResponseSchema,
   hostZoneSetupResponseSchema,
   hostnameAddResponseSchema,
@@ -131,6 +132,9 @@ export const api = {
       request("/api/external-domains", { method: "POST", body, schema: externalDomainCreateResponseSchema }),
     remove: (id: string) =>
       request(`/api/external-domains/${encodeURIComponent(id)}`, { method: "DELETE", schema: externalDomainDeleteResponseSchema }),
+    /** Create the Worker route of the domain again (PRD 3.3.1) when it is missing. */
+    recreateRoute: (id: string) =>
+      request(`/api/external-domains/${encodeURIComponent(id)}/route`, { method: "POST", body: {}, schema: externalDomainRouteResponseSchema }),
     /** The host zone checklist of an existing external domain. Read-only; never changes anything at Cloudflare. */
     setup: (id: string, signal?: AbortSignal) =>
       request(`/api/external-domains/${encodeURIComponent(id)}/setup`, { schema: hostZoneSetupResponseSchema, signal }),

@@ -99,3 +99,25 @@ describe("migration 0004 (primary hostname)", () => {
     expect(env.TEST_MIGRATIONS.map((m) => m.name).slice(0, 4)).toEqual(["0001_core.sql", "0002_auth.sql", "0003_totp_replay_and_indexes.sql", "0004_primary_hostname.sql"]);
   });
 });
+
+describe("migration 0005 (external domain route id)", () => {
+  const m0005 = () => {
+    const m = env.TEST_MIGRATIONS.find((x) => x.name.startsWith("0005_"));
+    if (!m) throw new Error("migration 0005 not found");
+    return m;
+  };
+
+  it("adds a nullable route_id on top of existing domains and keeps their data", async () => {
+    await env.DB.prepare("ALTER TABLE domains DROP COLUMN route_id").run();
+    expect((await rows<{ name: string }>("PRAGMA table_info(domains)")).map((c) => c.name)).not.toContain("route_id");
+    await insertDomain("ext-old", "customer-example.dev", null, { mode: "external", hostZoneId: "1".repeat(32) });
+    await env.DB.batch(m0005().queries.map((q) => env.DB.prepare(q)));
+    expect((await rows<{ name: string }>("PRAGMA table_info(domains)")).map((c) => c.name)).toContain("route_id");
+    expect(await rows("SELECT id, name, mode, host_zone_id, route_id FROM domains ORDER BY id")).toEqual([
+      { id: "dom-1", name: "rulebox.org", mode: "cloudflare", host_zone_id: null, route_id: null },
+      { id: "ext-old", name: "customer-example.dev", mode: "external", host_zone_id: "1".repeat(32), route_id: null },
+    ]);
+    await env.DB.prepare("UPDATE domains SET route_id = 'r1' WHERE id = 'ext-old'").run();
+    expect((await rows<{ route_id: string }>("SELECT route_id FROM domains WHERE id = 'ext-old'"))[0]!.route_id).toBe("r1");
+  });
+});

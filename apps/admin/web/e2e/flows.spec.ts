@@ -143,3 +143,23 @@ test("an external app shows its DNS record with copy buttons, and deleting it li
   await expect(reminder.getByText("_acme-challenge.quiz.proxy.quizapp.example.org")).toBeVisible();
   await expect(reminder.getByText("quiz.proxy.quizapp.example.org").first()).toBeVisible();
 });
+
+test("the relay route of an external domain: shown, refused with a fallback, recreated", async ({ page }) => {
+  await page.goto("/?scenario=demo&latency=0&cert=2#domains");
+  await login(page);
+  const card = page.getByRole("heading", { name: "quizapp.example.org" }).locator("xpath=ancestor::div[@aria-label][1]");
+  await expect(card.getByText("Route in place")).toBeVisible();
+  await page.getByRole("button", { name: "Connect your own domain" }).click();
+  const add = page.getByRole("dialog", { name: "Connect your own domain" });
+  await add.getByLabel("Your domain").fill("shop-example.dev");
+  await add.getByLabel("Host zone").selectOption({ label: "example.net" });
+  await add.getByRole("button", { name: "Add domain" }).click();
+  const done = page.getByRole("dialog", { name: "shop-example.dev added" });
+  await expect(done.getByText("Cloudflare did not accept the route")).toBeVisible();
+  await expect(done.getByText("One-time fallback")).toBeVisible();
+  await done.getByRole("button", { name: "Close" }).last().click();
+  const refused = page.getByRole("heading", { name: "shop-example.dev" }).locator("xpath=ancestor::div[@aria-label][1]");
+  await expect(refused.getByText("Route missing")).toBeVisible();
+  await refused.getByRole("button", { name: "Recreate the relay route of shop-example.dev" }).click();
+  await expect(page.getByText("Cloudflare still refuses the route.")).toBeVisible();
+});

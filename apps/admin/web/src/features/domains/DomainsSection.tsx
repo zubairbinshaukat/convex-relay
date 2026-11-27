@@ -3,10 +3,10 @@ import { useMutation } from "@tanstack/react-query";
 import { Cloud, Globe, Plus, ShieldCheck, ShieldOff, Waypoints } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { ApiError, isConflict, isUnavailable } from "../../api/client";
-import { ERR } from "../../api/codes";
+import { ERR, WARN } from "../../api/codes";
 import { api } from "../../api/endpoints";
 import { qk, useExternalDomains } from "../../api/queries";
-import type { ExternalDomain } from "../../api/types";
+import type { ApiWarning, ExternalDomain } from "../../api/types";
 import type { LocationApi } from "../../lib/location";
 import { S } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -19,6 +19,7 @@ import { cn } from "../../ui/cn";
 import { PageHeader, RequestPath } from "../../ui/visuals";
 const GuideModal = lazy(() => import("../guide/GuideModal").then((m) => ({ default: m.GuideModal })));
 import { HostZoneChecklist } from "../external/HostZoneChecklist";
+import { RouteRefused, RouteStatus } from "../external/RouteStatus";
 import { useZoneActions, useZoneList, type Zone } from "./hooks";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -235,6 +236,7 @@ function ExternalCard({ domain: d, nav, onGuide }: { domain: ExternalDomain; nav
           <Button size="sm" onClick={() => onGuide(d)}>{e.seeGuide}</Button>
           <Button size="sm" variant="ghost" aria-label={e.removeAria(d.name)} disabled={d.routeCount > 0} title={d.routeCount > 0 ? e.removeBlocked : undefined} onClick={() => setRemoving(true)}>{e.remove}</Button>
         </div>
+        <RouteStatus domain={d} />
         <HostZoneChecklist source={{ domainId: d.id }} heading={S.domains.setup.forDomain(d.name)} />
       </Card>
       {removing ? <RemoveExternalDialog domain={d} onClose={() => setRemoving(false)} /> : null}
@@ -280,6 +282,7 @@ function AddExternalDialog({ onClose, onGuide, nav }: { onClose: () => void; onG
   const [base, setBase] = useState("");
   const [hostZoneId, setHostZoneId] = useState("");
   const [added, setAdded] = useState<ExternalDomain | null>(null);
+  const [addedWarnings, setAddedWarnings] = useState<ApiWarning[]>([]);
   const clean = name.trim().toLowerCase();
   const host = hostZoneId || usable[0]?.id || "";
   const hostName = usable.find((z) => z.id === host)?.name ?? "";
@@ -295,6 +298,7 @@ function AddExternalDialog({ onClose, onGuide, nav }: { onClose: () => void; onG
     onSuccess: async (r) => {
       await Promise.all([qc.invalidateQueries({ queryKey: qk.externalDomains }), qc.invalidateQueries({ queryKey: ["audit"] })]);
       toast({ title: e.added(r.domain.name) });
+      setAddedWarnings(r.warnings);
       setAdded(r.domain);
     },
   });
@@ -306,6 +310,8 @@ function AddExternalDialog({ onClose, onGuide, nav }: { onClose: () => void; onG
         <div className="space-y-4">
           <h3 className="text-xl">{e.nextTitle}</h3>
           <p className="text-sm text-muted">{e.nextBody}</p>
+          {addedWarnings.filter((w) => w.code === WARN.routePatternRejected).map((w) => <RouteRefused key={w.code} warning={w} zone={added.hostZoneName} />)}
+          {added.route.state === "present" ? <Callout tone="ok">{e.route.createdNote(added.route.pattern)}</Callout> : null}
           <HostZoneChecklist source={{ domainId: added.id }} autoRun heading={S.domains.setup.title} />
           <div className="flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => { onClose(); nav.open({ type: "add", domainId: added.id }); }}>{e.addApp}</Button>

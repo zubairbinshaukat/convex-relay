@@ -57,6 +57,8 @@ export type ErrCode = (typeof ERR)[keyof typeof ERR];
 export const WARN = {
   echOn: "ech_on",
   targetUnreachable: "target_unreachable",
+  /** `POST /api/external-domains` (and `/:id/route`): Cloudflare refused the Worker route pattern; the domain was added without a route. */
+  routePatternRejected: "route_pattern_rejected",
 } as const;
 
 /** Codes that mean "the thing you are looking at no longer exists" (deleted elsewhere), as opposed to a missing feature. */

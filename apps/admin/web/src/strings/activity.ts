@@ -69,6 +69,7 @@ export const activity = {
       "transfer.import": (a: string, s: string) => `${a} imported a setup${s ? ` (${s})` : ""}`,
       "external_domain.create": (a: string, s: string) => `${a} added the external domain ${s}`,
       "external_domain.delete": (a: string, s: string) => `${a} removed the external domain ${s}`,
+      "external_domain.route": (a: string, s: string) => `${a} recreated the relay route of ${s}`,
     } as Record<string, (actor: string, subject: string) => string>,
     error: {
       "auth.login": (a: string) => (a === "anonymous" ? "A sign-in attempt failed" : `${a}'s sign-in failed`),

@@ -242,3 +242,30 @@ describe("error mapping for Cloudflare for SaaS (documented API codes)", () => {
     expect(JSON.stringify(error.toApiError()) + error.message).not.toContain(TOKEN);
   });
 });
+
+describe("Workers routes (managed route of an external domain, PRD 3.3.1)", () => {
+  it("createWorkersRoute POSTs {pattern, script} and maps the answer", async () => {
+    const { client, fetchMock } = setup(ok({ id: "r1", pattern: "*.proxy.example.org/*", script: "relay" }));
+    expect(await client.createWorkersRoute({ zoneId: "z1", pattern: "*.proxy.example.org/*", script: "relay" })).toEqual({ id: "r1", pattern: "*.proxy.example.org/*", script: "relay" });
+    expect([call(fetchMock).method, call(fetchMock).url.pathname, call(fetchMock).body]).toEqual(["POST", "/client/v4/zones/z1/workers/routes", { pattern: "*.proxy.example.org/*", script: "relay" }]);
+  });
+
+  it("a refused pattern is a 4xx cloudflare_error (not retried, not a permission error)", async () => {
+    const { client, fetchMock } = setup(fail(400, [{ code: 10022, message: "Route pattern must include your zone name" }]));
+    await expect(client.createWorkersRoute({ zoneId: "z1", pattern: "*.proxy.other.dev/*", script: "relay" })).rejects.toMatchObject({ code: "cloudflare_error", status: 400, attempts: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a 403 names Zone > Workers Routes > Edit", async () => {
+    const { client } = setup(fail(403, [{ code: 10000, message: "Authentication error" }]));
+    const error = await client.createWorkersRoute({ zoneId: "z1", pattern: "p/*", script: "relay" }).catch((e: unknown) => e as CfApiError);
+    expect((error as CfApiError).missingPermissions).toEqual([PERMISSIONS.workersRoutesEdit]);
+  });
+
+  it("deleteWorkersRoute DELETEs the route; an unknown route is not_found", async () => {
+    const { client, fetchMock } = setup(ok({ id: "r1" }), fail(404, [{ code: 10007, message: "Route not found" }]));
+    await client.deleteWorkersRoute("z1", "r1");
+    expect([call(fetchMock).method, call(fetchMock).url.pathname]).toEqual(["DELETE", "/client/v4/zones/z1/workers/routes/r1"]);
+    await expect(client.deleteWorkersRoute("z1", "gone")).rejects.toMatchObject({ code: "not_found" });
+  });
+});

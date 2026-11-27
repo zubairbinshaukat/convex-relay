@@ -24,7 +24,10 @@ const CH = `/zones/${Z1}/custom_hostnames`;
 const DAY = 24 * 60 * 60 * 1000;
 
 let cookie: string;
+/** The fake Cloudflare that `addExternal` / `ensureExternal` use: the one the test made last with `newFake()`. */
+let helperFake: ReturnType<typeof fakeCloudflare> | null = null;
 beforeEach(async () => {
+  helperFake = null;
   await resetDb();
   await clearKv();
   cookie = await createSession();
@@ -40,18 +43,18 @@ const errorOf = async (res: Response) => (await json<ErrorBody>(res)).error;
 
 /** Host zone rulebox.org with ECH off, fully set up by default (Custom Hostnames on, fallback origin saas.rulebox.org active). */
 const newFake = (extra: Parameters<typeof fakeCloudflare>[0] = {}) =>
-  fakeCloudflare({ zones: [{ id: Z1, name: HOST_ZONE }, { id: Z2, name: "other.dev" }], ech: { [Z1]: "off", [Z2]: "on" }, ...extra });
+  (helperFake = fakeCloudflare({ zones: [{ id: Z1, name: HOST_ZONE }, { id: Z2, name: "other.dev" }], ech: { [Z1]: "off", [Z2]: "on" }, ...extra }));
 
 /** Add the external domain through the API (host zone = rulebox.org). */
 async function addExternal(body: Record<string, unknown> = {}): Promise<ExternalDomainDto> {
-  const res = await call("/api/external-domains", { body: { name: EXT, hostZoneId: Z1, ...body }, cookie });
+  const res = await call("/api/external-domains", { body: { name: EXT, hostZoneId: Z1, ...body }, cookie, deps: (helperFake ?? newFake()).deps() });
   if (res.status !== 201) throw new Error(`add external domain failed: ${res.status} ${await res.text()}`);
   return (await json<{ domain: ExternalDomainDto }>(res)).domain;
 }
 
 /** The first external domain of the panel: the one already added, or a new one. */
 async function ensureExternal(): Promise<ExternalDomainDto> {
-  const listed = (await json<{ domains: ExternalDomainDto[] }>(await call("/api/external-domains", { cookie }))).domains;
+  const listed = (await json<{ domains: ExternalDomainDto[] }>(await call("/api/external-domains", { cookie, deps: (helperFake ?? newFake()).deps() }))).domains;
   return listed[0] ?? (await addExternal());
 }
 
@@ -119,7 +122,8 @@ describe("external domains: add, list, remove", () => {
     ]);
     const list = await call("/api/external-domains", { cookie, deps: cf.deps() });
     expect((await json<{ domains: ExternalDomainDto[] }>(list)).domains).toEqual([domain]);
-    expect(cf.calls).toHaveLength(0);
+    // Adding the domain creates its relay route; the list reads the host zone's routes once.
+    expect(cf.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`POST /zones/${Z1}/workers/routes`, `GET /zones/${Z1}/workers/routes`]);
     const audit = await rows<{ action: string; result: string; subject: string }>("SELECT action, result, subject FROM audit_log WHERE action = 'external_domain.create'");
     expect(audit).toEqual([{ action: "external_domain.create", result: "ok", subject: EXT }]);
   });
@@ -173,14 +177,14 @@ describe("external domains: add, list, remove", () => {
   it("removes a domain only while it has no routes", async () => {
     const cf = newFake();
     const created = await createOk(cf);
-    const blocked = await call(`/api/external-domains/${created.domain.id}`, { method: "DELETE", cookie });
+    const blocked = await call(`/api/external-domains/${created.domain.id}`, { method: "DELETE", cookie, deps: cf.deps() });
     expect(blocked.status).toBe(409);
     expect(await errorOf(blocked)).toMatchObject({ code: "domain_has_routes", details: { routeCount: 2 } });
     expect((await json<{ domains: ExternalDomainDto[] }>(await call("/api/external-domains", { cookie }))).domains[0]!.routeCount).toBe(2);
 
     expect((await call(`/api/deployments/${created.group}`, { method: "DELETE", cookie, deps: cf.deps() })).status).toBe(200);
-    const ok = await call(`/api/external-domains/${created.domain.id}`, { method: "DELETE", cookie });
-    expect(await json(ok)).toEqual({ deleted: true, id: created.domain.id, name: EXT });
+    const ok = await call(`/api/external-domains/${created.domain.id}`, { method: "DELETE", cookie, deps: cf.deps() });
+    expect(await json(ok)).toEqual({ deleted: true, id: created.domain.id, name: EXT, routeDeleted: true });
     expect(await rows("SELECT id FROM domains WHERE mode = 'external'")).toEqual([]);
     expect((await call(`/api/external-domains/${created.domain.id}`, { method: "DELETE", cookie })).status).toBe(404);
   });
@@ -201,7 +205,10 @@ describe("host zone setup status (PRD F4): read-only, one fix per missing prereq
     });
 
   const setup = async (cf: Fake, path?: string, extra: CallOptions = {}) => {
+    // The managed relay route would cover the checks below; these tests set the routes of the host zone themselves.
+    if (path === undefined) cf.rejectRoutePatterns(Z1);
     const domain = path === undefined ? await ensureExternal() : null;
+    cf.calls.length = 0;
     const res = await call(path ?? `/api/external-domains/${domain!.id}/setup`, { cookie, deps: cf.deps(), env: { RELAY_WORKER_NAME: "relay" }, ...extra });
     return { res, domain, body: res.status === 200 ? (parseExact(hostZoneSetupResponseSchema, await res.clone().json()) as HostZoneSetupResponse) : null };
   };
@@ -335,6 +342,7 @@ describe("host zone setup status (PRD F4): read-only, one fix per missing prereq
 
   it("per-hostname routes count only when they cover every existing route of the domain", async () => {
     const cf = newFake({ dnsRecords: [{ zoneId: Z1, name: `saas.${HOST_ZONE}`, type: "AAAA", proxied: true }], routes: [{ zoneId: Z1, pattern: `${CLOUD}/*`, script: "relay" }] });
+    cf.rejectRoutePatterns(Z1); // no managed wildcard route: only the per-hostname routes below
     const created = await createOk(cf);
     const partial = await call(`/api/external-domains/${created.domain.id}/setup`, { cookie, deps: cf.deps() });
     const body = await json<HostZoneSetupResponse>(partial);
@@ -1333,3 +1341,235 @@ describe("Mode A is untouched", () => {
     expect(body.reminder).toEqual([]);
   });
 });
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+describe("the relay route of an external domain (PRD 3.3.1): created on add, deleted on remove", () => {
+  const ROUTES = `/zones/${Z1}/workers/routes`;
+  const PATTERN = `*.${BASE}/*`;
+  const add = (cf: Fake, body: Record<string, unknown> = {}, extra: CallOptions = {}) =>
+    call("/api/external-domains", { body: { name: EXT, hostZoneId: Z1, ...body }, cookie, deps: cf.deps(), ...extra });
+  const list = async (cf: Fake) => (await json<{ domains: ExternalDomainDto[] }>(await call("/api/external-domains", { cookie, deps: cf.deps() }))).domains;
+  const storedRouteId = async () => (await rows<{ route_id: string | null }>("SELECT route_id FROM domains WHERE mode = 'external'"))[0]!.route_id;
+  const recreate = (cf: Fake, id: string) => call(`/api/external-domains/${id}/route`, { method: "POST", body: {}, cookie, deps: cf.deps() });
+
+  it("adding a domain creates the route *.<base>/* -> relay on the host zone and stores its id", async () => {
+    const cf = newFake();
+    const res = await add(cf);
+    expect(res.status).toBe(201);
+    const body = await json<{ domain: ExternalDomainDto; warnings: unknown[] }>(res);
+    expect(body.warnings).toEqual([]);
+    expect(cf.routesOf(Z1)).toEqual([["route-1", PATTERN, "relay"]]);
+    expect(cf.callsTo("POST", ROUTES)[0]!.body).toEqual({ pattern: PATTERN, script: "relay" });
+    expect(body.domain.route).toEqual({ state: "present", pattern: PATTERN, id: "route-1", detail: null });
+    expect(await storedRouteId()).toBe("route-1");
+    expect((await list(cf))[0]!.route).toMatchObject({ state: "present", id: "route-1" });
+    expect(await rows("SELECT detail FROM audit_log WHERE action = 'external_domain.create'")).toEqual([{ detail: expect.stringContaining("route=created route-1") }]);
+  });
+
+  it("the list reads each host zone once and reports present, missing, manual and unknown", async () => {
+    const cf = newFake();
+    await addExternal();
+    cf.calls.length = 0;
+    await list(cf);
+    expect(cf.calls.map((c) => `${c.method} ${c.path}`)).toEqual([`GET ${ROUTES}`]);
+
+    cf.removeRoute("route-1"); // deleted in the dashboard
+    const gone = (await list(cf))[0]!.route;
+    expect(gone).toMatchObject({ state: "missing", id: "route-1" });
+    expect(gone.detail).toContain("no longer on the host zone");
+
+    cf.addRoute(Z1, "*/*", "relay"); // the documented fallback, made by hand
+    const manual = (await list(cf))[0]!.route;
+    expect(manual.state).toBe("manual");
+    expect(manual.detail).toContain("*/*");
+
+    cf.failOn("GET", ROUTES, 500, "boom");
+    expect((await list(cf))[0]!.route.state).toBe("unknown");
+  });
+
+  it("a stored route id that is gone while another Worker owns the pattern reads as missing", async () => {
+    const cf = newFake();
+    await addExternal();
+    cf.removeRoute("route-1");
+    cf.addRoute(Z1, PATTERN, "other-worker");
+    expect((await list(cf))[0]!.route.state).toBe("missing");
+  });
+
+  it("Cloudflare refuses the pattern: the domain is still added, with a clear warning that offers the */* fallback", async () => {
+    const cf = newFake();
+    cf.rejectRoutePatterns(Z1);
+    const res = await add(cf);
+    expect(res.status).toBe(201);
+    const body = await json<{ domain: ExternalDomainDto; warnings: Array<{ code: string; message: string }> }>(res);
+    expect(body.warnings.map((w) => w.code)).toEqual(["route_pattern_rejected"]);
+    expect(body.warnings[0]!.message).toContain("must include your zone name");
+    expect(body.warnings[0]!.message).toContain("*/*");
+    expect(body.warnings[0]!.message).toContain("PASSTHROUGH_ZONE");
+    expect(body.warnings[0]!.message).toContain("Recreate route");
+    expect(body.domain.route).toMatchObject({ state: "missing", id: null });
+    expect(await storedRouteId()).toBeNull();
+    expect(cf.routesOf(Z1)).toEqual([]);
+  });
+
+  it("an identical route that already points at the relay is adopted; one that belongs to another Worker is reported", async () => {
+    const cf = newFake({ routes: [{ zoneId: Z1, pattern: PATTERN, script: "relay" }] });
+    const res = await add(cf);
+    expect(res.status).toBe(201);
+    expect((await json<{ warnings: unknown[] }>(res)).warnings).toEqual([]);
+    expect(await storedRouteId()).toBe("route-seed-0");
+    expect(await rows("SELECT detail FROM audit_log WHERE action = 'external_domain.create'")).toEqual([{ detail: expect.stringContaining("route=adopted") }]);
+
+    await resetDb();
+    cookie = await createSession();
+    await insertDomain(DOMAIN, HOST_ZONE, Z1);
+    const other = newFake({ routes: [{ zoneId: Z1, pattern: PATTERN, script: "something-else" }] });
+    const w = (await json<{ warnings: Array<{ message: string }> }>(await add(other))).warnings;
+    expect(w[0]!.message).toContain('sends traffic to "something-else"');
+    expect(await storedRouteId()).toBeNull();
+  });
+
+  it("a missing token permission or a rate limit blocks the add: nothing is created or stored", async () => {
+    const cf = newFake();
+    cf.failOn("POST", ROUTES, 403, "Authentication error");
+    const denied = await add(cf);
+    expect([denied.status, (await errorOf(denied)).code]).toEqual([403, "missing_permission"]);
+    expect((await errorOf(denied)).hint).toContain("Zone > Workers Routes > Edit");
+    expect(await rows("SELECT id FROM domains WHERE mode = 'external'")).toEqual([]);
+
+    cf.failOn("POST", ROUTES, 429, "slow down");
+    const limited = await add(cf);
+    expect([limited.status, (await errorOf(limited)).code]).toEqual([429, "rate_limited"]);
+    expect(await rows("SELECT id FROM domains WHERE mode = 'external'")).toEqual([]);
+  });
+
+  it("when the database write fails the route is deleted again; if that fails too the owner is told which route is left", async () => {
+    const cf = newFake();
+    const res = await add(cf, {}, { env: { DB: failingDb(env.DB, /INSERT INTO domains/) } });
+    expect(res.status).toBe(500);
+    expect(cf.routesOf(Z1)).toEqual([]);
+    expect(cf.callsTo("DELETE", ROUTES)).toHaveLength(1);
+
+    const cf2 = newFake();
+    cf2.failOn("DELETE", `${ROUTES}/route-1`, 403, "Authentication error");
+    const res2 = await add(cf2, {}, { env: { DB: failingDb(env.DB, /INSERT INTO domains/) } });
+    expect((await errorOf(res2)).hint).toContain("could not be deleted again");
+    expect((await errorOf(res2)).hint).toContain("route-1");
+  });
+
+  it("an adopted route is not deleted when the database write fails (it was there before)", async () => {
+    const cf = newFake({ routes: [{ zoneId: Z1, pattern: PATTERN, script: "relay" }] });
+    const res = await add(cf, {}, { env: { DB: failingDb(env.DB, /INSERT INTO domains/) } });
+    expect(res.status).toBe(500);
+    expect(cf.routesOf(Z1)).toHaveLength(1);
+    expect(cf.callsTo("DELETE", ROUTES)).toEqual([]);
+  });
+
+  it("two domains cannot share an address base (one route per base)", async () => {
+    const cf = newFake();
+    await addExternal();
+    const res = await add(cf, { name: `proxy.${EXT}` }); // its default base is the same proxy.<EXT>
+    expect([res.status, (await errorOf(res)).code]).toEqual([409, "proxy_base_taken"]);
+    expect(cf.routesOf(Z1)).toHaveLength(1);
+  });
+
+  it("Recreate route: creates the missing route, stores its id, audits; does nothing when it exists", async () => {
+    const cf = newFake();
+    cf.rejectRoutePatterns(Z1);
+    const domain = (await json<{ domain: ExternalDomainDto }>(await add(cf))).domain;
+    cf.rejectRoutePatterns(Z1, false);
+
+    const again = await recreate(cf, domain.id);
+    expect(again.status).toBe(200);
+    const body = await json<{ domain: ExternalDomainDto; changed: boolean; warnings: unknown[] }>(again);
+    expect(body).toMatchObject({ changed: true, warnings: [] });
+    expect(body.domain.route.state).toBe("present");
+    expect(await storedRouteId()).toBe(body.domain.route.id);
+    expect(cf.routesOf(Z1)).toEqual([[body.domain.route.id, PATTERN, "relay"]]);
+    expect(await rows("SELECT result, detail FROM audit_log WHERE action = 'external_domain.route'")).toEqual([{ result: "ok", detail: expect.stringContaining("created") }]);
+
+    cf.calls.length = 0;
+    expect((await json<{ changed: boolean }>(await recreate(cf, domain.id))).changed).toBe(false);
+    expect(cf.callsTo("POST", ROUTES)).toEqual([]);
+
+    cf.removeRoute(body.domain.route.id!); // deleted in the dashboard
+    const third = await json<{ changed: boolean; domain: ExternalDomainDto }>(await recreate(cf, domain.id));
+    expect(third.changed).toBe(true);
+    expect(third.domain.route.id).not.toBe(body.domain.route.id);
+  });
+
+  it("Recreate route when Cloudflare still refuses: the same warning, no change; permission errors are real errors; unknown domain 404", async () => {
+    const cf = newFake();
+    cf.rejectRoutePatterns(Z1);
+    const domain = (await json<{ domain: ExternalDomainDto }>(await add(cf))).domain;
+    const refused = await json<{ changed: boolean; warnings: Array<{ code: string }> }>(await recreate(cf, domain.id));
+    expect(refused).toMatchObject({ changed: false, warnings: [{ code: "route_pattern_rejected" }] });
+    cf.rejectRoutePatterns(Z1, false);
+    cf.failOn("POST", ROUTES, 403, "Authentication error");
+    const denied = await recreate(cf, domain.id);
+    expect([denied.status, (await errorOf(denied)).code]).toEqual([403, "missing_permission"]);
+    expect((await recreate(cf, "nope")).status).toBe(404);
+  });
+
+  it("removing the domain deletes its route; a route that is already gone is fine", async () => {
+    const cf = newFake();
+    const domain = await addExternal();
+    const res = await call(`/api/external-domains/${domain.id}`, { method: "DELETE", cookie, deps: cf.deps() });
+    expect(await json(res)).toMatchObject({ deleted: true, routeDeleted: true });
+    expect(cf.routesOf(Z1)).toEqual([]);
+    expect(await rows("SELECT detail FROM audit_log WHERE action = 'external_domain.delete' AND result = 'ok'")).toEqual([{ detail: expect.stringContaining("route_deleted=true") }]);
+
+    const cf2 = newFake();
+    const d2 = await addExternal();
+    cf2.removeRoute("route-1");
+    expect(await json(await call(`/api/external-domains/${d2.id}`, { method: "DELETE", cookie, deps: cf2.deps() }))).toMatchObject({ deleted: true, routeDeleted: false });
+  });
+
+  it("if the route cannot be deleted the domain is kept, and sending the delete again finishes it", async () => {
+    const cf = newFake();
+    const domain = await addExternal();
+    cf.failOn("DELETE", `${ROUTES}/route-1`, 403, "Authentication error");
+    const failed = await call(`/api/external-domains/${domain.id}`, { method: "DELETE", cookie, deps: cf.deps() });
+    expect([failed.status, (await errorOf(failed)).code]).toEqual([403, "missing_permission"]);
+    expect((await errorOf(failed)).details).toMatchObject({ stage: "route" });
+    expect((await errorOf(failed)).hint).toContain("send the delete again");
+    expect(await rows("SELECT id FROM domains WHERE mode = 'external'")).toHaveLength(1);
+    cf.clearFail("DELETE", `${ROUTES}/route-1`);
+    expect((await call(`/api/external-domains/${domain.id}`, { method: "DELETE", cookie, deps: cf.deps() })).status).toBe(200);
+    expect(await rows("SELECT id FROM domains WHERE mode = 'external'")).toEqual([]);
+  });
+
+  it("a domain without a managed route (pattern was refused) is removed without touching a route made by hand", async () => {
+    const cf = newFake();
+    cf.rejectRoutePatterns(Z1);
+    const domain = (await json<{ domain: ExternalDomainDto }>(await add(cf))).domain;
+    cf.addRoute(Z1, "*/*", "relay");
+    const res = await call(`/api/external-domains/${domain.id}`, { method: "DELETE", cookie, deps: cf.deps() });
+    expect(await json(res)).toMatchObject({ deleted: true, routeDeleted: false });
+    expect(cf.routesOf(Z1)).toEqual([["route-1", "*/*", "relay"]]);
+    expect(cf.callsTo("DELETE", ROUTES)).toEqual([]);
+  });
+
+  it("is cheap: adding a domain and listing it stay far below 50 subrequests", async () => {
+    const cf = newFake();
+    const m = meter(env.DB, env.RELAY_ROUTES);
+    cf.calls.length = 0;
+    const res = await add(cf, {}, { env: { DB: m.db, RELAY_ROUTES: m.kv } });
+    expect(res.status).toBe(201);
+    expect(m.total() + cf.calls.length).toBeLessThanOrEqual(12);
+    const m2 = meter(env.DB, env.RELAY_ROUTES);
+    cf.calls.length = 0;
+    await call("/api/external-domains", { cookie, env: { DB: m2.db, RELAY_ROUTES: m2.kv }, deps: cf.deps() });
+    expect(cf.calls).toHaveLength(1);
+    expect(m2.total() + cf.calls.length).toBeLessThanOrEqual(5);
+  });
+
+  it("the host zone setup stays read-only: it never creates or deletes a route", async () => {
+    const cf = newFake();
+    const domain = await addExternal();
+    cf.calls.length = 0;
+    await call(`/api/external-domains/${domain.id}/setup`, { cookie, deps: cf.deps(), env: { RELAY_WORKER_NAME: "relay" } });
+    expect(cf.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+});
+

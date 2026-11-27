@@ -139,6 +139,10 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
   const routes: FakeRoute[] = (config.routes ?? []).map((r, i) => ({ id: `route-seed-${i}`, ...r }));
   /** Refresh (PATCH) calls per custom hostname id, so tests can see the validation restart. */
   const refreshes = new Map<string, number>();
+  /** Zones whose Workers route creation answers 400 "pattern must include your zone name" (PRD 3.3.1 fallback). */
+  const rejectedPatterns = new Set<string>();
+  /** Route ids have their own counter so they do not shift the ids of custom hostnames (`ch-1`, ...). */
+  let routeSeq = 0;
   const fallbackOf = (zone: FakeZone): FakeFallbackOrigin | null =>
     fallbackOrigins.has(zone.id) ? (fallbackOrigins.get(zone.id) ?? null) : { origin: `saas.${zone.name}`, status: "active", errors: [] };
 
@@ -251,6 +255,21 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
       }
       if (method === "GET" && rest === "/workers/routes") {
         return ok(routes.filter((r) => r.zoneId === zone.id).map((r) => ({ id: r.id, pattern: r.pattern, script: r.script })));
+      }
+      if (method === "POST" && rest === "/workers/routes") {
+        const input = body as { pattern: string; script: string };
+        if (rejectedPatterns.has(zone.id)) return fail(400, "Route pattern must include your zone name", 10022);
+        if (routes.some((r) => r.zoneId === zone.id && r.pattern === input.pattern)) return fail(400, "Duplicate route: this pattern already exists", 10020);
+        const created: FakeRoute = { id: `route-${++routeSeq}`, zoneId: zone.id, pattern: input.pattern, script: input.script };
+        routes.push(created);
+        return ok({ id: created.id, pattern: created.pattern, script: created.script });
+      }
+      const routeIdMatch = /^\/workers\/routes\/([^/]+)$/.exec(rest);
+      if (routeIdMatch && method === "DELETE") {
+        const at = routes.findIndex((r) => r.zoneId === zone.id && r.id === decodeURIComponent(routeIdMatch[1] as string));
+        if (at < 0) return fail(404, "Route not found");
+        routes.splice(at, 1);
+        return ok({ id: routeIdMatch[1] });
       }
 
       // ---- Cloudflare for SaaS: fallback origin and custom hostnames (API codes: 1404 not enabled, 1406 duplicate, 1436 not found) ----
@@ -413,8 +432,20 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
       const zone = zones.find((z) => z.id === zoneId);
       return zone ? fallbackOf(zone) : null;
     },
+    /** The route patterns the fake has for a zone, as [id, pattern, script]. */
+    routesOf: (zoneId: string): Array<[string, string, string | null]> => routes.filter((r) => r.zoneId === zoneId).map((r) => [r.id, r.pattern, r.script]),
+    /** Cloudflare refuses new Workers route patterns on this zone (400). */
+    rejectRoutePatterns(zoneId: string, rejected = true): void {
+      if (rejected) rejectedPatterns.add(zoneId);
+      else rejectedPatterns.delete(zoneId);
+    },
+    /** Delete a route behind the admin's back. */
+    removeRoute(id: string): void {
+      const at = routes.findIndex((r) => r.id === id);
+      if (at >= 0) routes.splice(at, 1);
+    },
     addRoute(zoneId: string, pattern: string, script: string | null): void {
-      routes.push({ id: `route-${++sequence}`, zoneId, pattern, script });
+      routes.push({ id: `route-${++routeSeq}`, zoneId, pattern, script });
     },
     addDnsRecord(input: { zoneId: string; name: string; type: string; content?: string; proxied?: boolean }): void {
       dnsRecords.push({ id: `dns-${++sequence}`, ...input });

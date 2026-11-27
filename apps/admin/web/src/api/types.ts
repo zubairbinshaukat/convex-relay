@@ -40,6 +40,8 @@ export type {
   ExternalCheckInfo,
   ExternalDomainCreateResponse,
   ExternalDomainDto,
+  ExternalRouteDto,
+  ExternalRouteState,
   ExternalDomainListResponse,
   HostZoneSetupResponse,
   SetupCheckDto,

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 import { createQueryClient } from "../src/api/queries";
 import { App } from "../src/App";
+import { dismissReminder } from "../src/lib/reminders";
 import { createMockServer, DEMO, type MockServer, type Scenario } from "../src/mock/server";
 
 export interface Harness {
@@ -12,6 +13,7 @@ export interface Harness {
 
 /** Mounts the whole app against the in-repo mock API (no network, no timers: latency 0). */
 export function mountApp(scenario: Scenario = "demo", opts: { loggedIn?: boolean; certSeconds?: number } = {}): Harness {
+  dismissReminder(); // the E15 reminder is app-wide state; do not leak it into the next test
   const server = createMockServer({ scenario, latency: 0, certSeconds: opts.certSeconds ?? 12 });
   if (opts.loggedIn) server.state.session = true;
   vi.stubGlobal("fetch", server.fetch);

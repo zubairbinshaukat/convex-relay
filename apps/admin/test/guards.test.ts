@@ -42,6 +42,7 @@ const ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/api/external-domains" },
   { method: "POST", path: "/api/external-domains", body: { name: "customer-example.dev", hostZoneId: Z1 }, workStatus: 404 },
   { method: "DELETE", path: `/api/external-domains/${ROUTE}`, workStatus: 404 },
+  { method: "POST", path: `/api/external-domains/${ROUTE}/route`, body: {}, workStatus: 404 },
   { method: "GET", path: `/api/external-domains/${ROUTE}/setup`, workStatus: 404 },
   { method: "GET", path: `/api/external-domains/setup?hostZoneId=${Z1}&proxyBase=proxy.customer-example.dev`, workStatus: 404 },
   { method: "GET", path: "/api/export" },

@@ -39,6 +39,7 @@ import {
   externalDomainCreateResponseSchema,
   externalDomainDeleteResponseSchema,
   externalDomainListResponseSchema,
+  externalDomainRouteResponseSchema,
   healthResponseSchema,
   hostZoneSetupResponseSchema,
   hostnameAddResponseSchema,
@@ -207,7 +208,7 @@ function seed(scenario: Scenario, nowMs: number): MockState {
     checkedMs: nowMs - 12 * 60_000,
     ...over,
   });
-  state.external = [{ id: "ext-demo", name: "quizapp.example.org", proxyBase: "proxy.quizapp.example.org", hostZoneId: hex(1), hostZoneName: "example.com", routeCount: 0, createdAt: iso(nowMs - 20 * hour), updatedAt: iso(nowMs - 20 * hour) }];
+  state.external = [{ id: "ext-demo", name: "quizapp.example.org", proxyBase: "proxy.quizapp.example.org", hostZoneId: hex(1), hostZoneName: "example.com", routeCount: 0, route: { state: "present", pattern: "*.proxy.quizapp.example.org/*", id: "wr-demo", detail: null }, createdAt: iso(nowMs - 20 * hour), updatedAt: iso(nowMs - 20 * hour) }];
   state.routes = [
     // A storefront with two addresses: the primary one and an alias on a second domain.
     route(1, { hostname: "shop.proxy.example.com", kind: "cloud", target: "https://calm-otter-456.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-shop", projectLabel: "Storefront", isPrimary: true }),
@@ -285,6 +286,8 @@ export interface MockServer {
     touchRoute: (id?: string) => string | null;
     turnEchOn: (zoneName?: string) => void;
     verifyAllRecords: () => void;
+    /** The relay route of an external domain was deleted in the Cloudflare dashboard. */
+    deleteExternalRoute: (domainName: string) => void;
     lockLogin: (seconds?: number) => void;
     failNext: (status: number, code: string) => void;
     /** The next deployment delete leaves its `.site` route behind: 502 `deployment_delete_incomplete` (a second delete finishes). */
@@ -1018,6 +1021,14 @@ export function createMockServer(options: MockOptions = {}): MockServer {
 
   const externalDto = (d: ExternalDomain): ExternalDomain => ({ ...d, routeCount: state.routes.filter((r) => r.domainId === d.id).length });
 
+  /** The simulated host zone refuses the route pattern unless it is the set-up demo zone (PRD 3.3.1 fallback demo). */
+  const routeRefusal = (zone: { name: string } | undefined, pattern: string) =>
+    hostZoneReady(zone as MockZone | undefined) ? null : `Cloudflare refused the route ${pattern}: Route pattern must include your zone name.`
+  const refusedWarning = (pattern: string, message: string): ApiWarning => ({
+    code: "route_pattern_rejected",
+    message: `${message} The domain has no managed route. Either use the one-time fallback (a catch-all Workers route */* for the relay on the host zone, with PASSTHROUGH_UNKNOWN=true and PASSTHROUGH_ZONE=<host zone> on the relay; README, "External domains", step 4), or fix the cause and press Recreate route to retry ${pattern}.`,
+  });
+
   /** The host zone checklist the real server computes from Cloudflare; here from the demo zones (see `hostZoneReady`). */
   function hostZoneSetup(zone: MockZone, proxyBase: string): HostZoneSetupResponse {
     const ready = hostZoneReady(zone);
@@ -1102,10 +1113,13 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       throw fail(409, "domain_name_taken", `${resolved.name} is already registered as a domain.`, "Remove the other entry first, or use another name.");
     }
     const t = stamp();
-    const domain: ExternalDomain = { id: nextId("ext"), name: resolved.name, hostZoneId: zone.id, hostZoneName: zone.name, proxyBase: resolved.proxyBase, routeCount: 0, createdAt: t, updatedAt: t };
+    const pattern = `*.${resolved.proxyBase}/*`;
+    const refusal = routeRefusal(zone, pattern);
+    const route = refusal === null ? { state: "present" as const, pattern, id: nextId("wr"), detail: null } : { state: "missing" as const, pattern, id: null, detail: refusal };
+    const domain: ExternalDomain = { id: nextId("ext"), name: resolved.name, hostZoneId: zone.id, hostZoneName: zone.name, proxyBase: resolved.proxyBase, routeCount: 0, route, createdAt: t, updatedAt: t };
     state.external.push(domain);
     log("external_domain.create", resolved.name);
-    return new Reply(201, { domain });
+    return new Reply(201, { domain: externalDto(domain), warnings: refusal === null ? [] : [refusedWarning(pattern, refusal)] });
   });
   on("DELETE", "/api/external-domains/:id", true, externalDomainDeleteResponseSchema, ({ params }) => {
     const d = state.external.find((x) => x.id === params[0]);
@@ -1114,7 +1128,20 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     if (n > 0) throw fail(409, "domain_has_routes", `${d.name} still has ${n} ${n === 1 ? "route" : "routes"}.`, "Delete its apps first (Routes screen), then remove the domain.", undefined, { routeCount: n });
     state.external = state.external.filter((x) => x !== d);
     log("external_domain.delete", d.name);
-    return { deleted: true, id: d.id, name: d.name };
+    return { deleted: true, id: d.id, name: d.name, routeDeleted: d.route.id !== null };
+  });
+  on("POST", "/api/external-domains/:id/route", true, externalDomainRouteResponseSchema, ({ params }) => {
+    const d = state.external.find((x) => x.id === params[0]);
+    if (!d) throw fail(404, "external_domain_not_found", "No external domain with this id.", "Reload the list; it may have been removed.");
+    if (d.route.state === "present") return { domain: externalDto(d), changed: false, warnings: [] };
+    const refusal = routeRefusal(hostZoneOf(d), d.route.pattern);
+    if (refusal !== null) {
+      d.route = { ...d.route, detail: refusal };
+      return { domain: externalDto(d), changed: false, warnings: [refusedWarning(d.route.pattern, refusal)] };
+    }
+    d.route = { state: "present", pattern: d.route.pattern, id: nextId("wr"), detail: null };
+    log("external_domain.route", d.name);
+    return { domain: externalDto(d), changed: true, warnings: [] };
   });
   on("GET", "/api/audit", true, auditListResponseSchema, ({ query }) => {
     const parsed = auditQuerySchema.safeParse(Object.fromEntries(query));
@@ -1375,6 +1402,10 @@ export function createMockServer(options: MockOptions = {}): MockServer {
         const z = state.zones.find((x) => x.name === zoneName);
         if (z) z.ech = "on";
         save();
+      },
+      deleteExternalRoute(domainName: string) {
+        const d = state.external.find((x) => x.name === domainName);
+        if (d) d.route = { state: "missing", pattern: d.route.pattern, id: null, detail: `There is no route ${d.route.pattern} for the relay.` };
       },
       verifyAllRecords() {
         for (const r of state.routes) if (externalFor(r)) r.polls = Math.max(r.polls, 7);
