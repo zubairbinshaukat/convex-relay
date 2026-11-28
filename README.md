@@ -314,6 +314,7 @@ The exact error Cloudflare gives for "Custom Hostnames not enabled" (assumed 403
 | `RELAY_ROUTES` | KV binding | key = hostname, value = `{"target":"https://x.convex.cloud","v":1}` |
 | `PASSTHROUGH_UNKNOWN` | var | `"true"` passes unknown hosts to the origin instead of returning 404 (only for a catch-all `*/*` route on the host zone of [External domains](#external-domains-domains-managed-elsewhere)) |
 | `PASSTHROUGH_ZONE` | var | the host zone's name; with `PASSTHROUGH_UNKNOWN` only hosts inside it pass through, so a paused or unknown custom hostname still answers `404 unknown_host`. Empty = every unknown host passes |
+| `CLIENT_IP_SECRETS` | secret (optional) | opt-in real client IP for chosen Convex hosts, see `apps/relay/README.md` "Real client IP". Unset = feature off, every request is forwarded exactly as before |
 
 Secrets live only in Cloudflare (`wrangler secret put`) or in the git-ignored `apps/admin/.dev.vars` for local work. Nothing secret belongs in the repository.
 

@@ -23,7 +23,7 @@ interface DialogProps {
   description?: ReactNode;
   /** `drawer`: side sheet on desktop, full-screen on phones. `modal`: centred card (bottom sheet on phones). */
   variant?: "modal" | "drawer";
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "wide" | "lg";
   footer?: ReactNode;
   children: ReactNode;
   /** Set false for dialogs that must be answered explicitly. */
@@ -97,7 +97,8 @@ export function Dialog({ open, onClose, title, description, variant = "modal", s
 
   if (!open) return null;
 
-  const widths = { sm: "sm:max-w-md", md: "sm:max-w-xl", lg: "sm:max-w-3xl" } as const;
+  // `wide`: the app sheets (add, details). 576 px on tablets, 672 px from 1024 px, 720 px from 1440 px; phones stay full width.
+  const widths = { sm: "sm:max-w-md", md: "sm:max-w-xl", wide: "sm:max-w-xl lg:max-w-[42rem] min-[90rem]:max-w-[45rem]", lg: "sm:max-w-3xl" } as const;
   const isDrawer = variant === "drawer";
 
   return createPortal(

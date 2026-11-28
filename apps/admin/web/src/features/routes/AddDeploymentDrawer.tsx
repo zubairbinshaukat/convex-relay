@@ -179,7 +179,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
   // ---------------------------------------------------------------- progress
   if (created) {
     return (
-      <Dialog open onClose={closeDrawer} variant="drawer" title={S.routes.add.progressTitle} description={S.routes.add.progressIntro}
+      <Dialog open onClose={closeDrawer} variant="drawer" size="wide" title={S.routes.add.progressTitle} description={S.routes.add.progressIntro}
         footer={
           <>
             <Button onClick={closeDrawer}>{S.routes.add.closeAnd}</Button>
@@ -209,6 +209,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
       open
       onClose={closeDrawer}
       variant="drawer"
+      size="wide"
       title={S.routes.add.title}
       description={S.routes.add.stepOf(step + 1, total, S.routes.add.steps[step] ?? "")}
       footer={
@@ -377,6 +378,7 @@ export function AddDeploymentDrawer({ nav, presetDomainId }: { nav: LocationApi;
             {draft.saveAnyway && probeFailed ? <Callout tone="warn">{S.routes.add.saveAnywayBody}</Callout> : null}
             {domain?.ech === "on" ? <Callout tone="warn">{S.routes.add.domainEchWarn(domain.name)}</Callout> : null}
             <p className="text-sm text-muted">{S.common.liveWithin60}</p>
+            <p className="text-sm text-muted">{S.clientIp.addNote}</p>
           </section>
         ) : null}
       </div>

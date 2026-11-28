@@ -292,3 +292,107 @@ describe("WebSocket upgrades (R3)", () => {
     ws.close();
   });
 });
+
+describe("upstreamHeaders opt-in (client IP through the relay)", () => {
+  const SECRET = "s3cr3t-value";
+  const req = (path = "/quota-token", init: RequestInit = {}) => new Request(`https://test.proxy.rulebox.org${path}`, init);
+  const headerList = (r: Request) => [...r.headers].sort(([a], [b]) => a.localeCompare(b));
+
+  it("opted-in: sets the returned headers, drops forged client x-qs-*, and fetches with redirect manual", async () => {
+    const { calls, fetch } = mockFetch();
+    const seen: unknown[][] = [];
+    const res = await handle(
+      req("/quota-token?x=1", { headers: { "x-qs-client-ip": "6.6.6.6", "x-qs-relay-secret": "forged", "x-qs-test": "keep", authorization: "Bearer t" } }),
+      routed,
+      {
+        fetch,
+        upstreamHeaders: (host, request, url) => {
+          seen.push([host, request.url, url.pathname]);
+          return { "x-qs-client-ip": "203.0.113.9", "x-qs-relay-secret": SECRET };
+        },
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-relay")).toBe("1");
+    expect(seen).toEqual([["gallant-civet-568.convex.cloud", "https://test.proxy.rulebox.org/quota-token?x=1", "/quota-token"]]);
+    const out = calls[0]!;
+    expect(out.url).toBe("https://gallant-civet-568.convex.cloud/quota-token?x=1");
+    expect(out.headers.get("x-qs-client-ip")).toBe("203.0.113.9");
+    expect(out.headers.get("x-qs-relay-secret")).toBe(SECRET);
+    expect(out.headers.get("x-qs-test")).toBe("keep");
+    expect(out.headers.get("authorization")).toBe("Bearer t");
+    expect(out.redirect).toBe("manual");
+  });
+
+  it("opted-in with an empty object: forged x-qs-* removed, nothing set, no secret", async () => {
+    const { calls, fetch } = mockFetch();
+    await handle(req("/contact", { headers: { "x-qs-client-ip": "6.6.6.6", "x-qs-relay-secret": "forged" } }), routed, {
+      fetch,
+      upstreamHeaders: () => ({}),
+    });
+    expect(calls[0]!.headers.get("x-qs-client-ip")).toBeNull();
+    expect(calls[0]!.headers.get("x-qs-relay-secret")).toBeNull();
+    expect(calls[0]!.redirect).toBe("manual");
+  });
+
+  it("opted-in keeps method and streams the body", async () => {
+    const { calls, fetch } = mockFetch();
+    await handle(req("/contact", { method: "POST", body: "payload" }), routed, {
+      fetch,
+      upstreamHeaders: () => ({ "x-qs-client-ip": "203.0.113.9" }),
+    });
+    expect(calls[0]!.method).toBe("POST");
+    expect(calls[0]!.body).toBeInstanceOf(ReadableStream);
+    expect(await calls[0]!.text()).toBe("payload");
+  });
+
+  it("a callback that returns null or undefined leaves the outbound request exactly as without the option", async () => {
+    const init = {
+      method: "POST",
+      headers: { authorization: "Bearer t", "x-qs-client-ip": "6.6.6.6", "x-qs-relay-secret": "client-owned", "x-qs-test": "1" },
+      body: "b",
+    };
+    const plain = mockFetch();
+    await handle(req("/contact", init), routed, { fetch: plain.fetch });
+    for (const result of [null, undefined]) {
+      const opt = mockFetch();
+      await handle(req("/contact", init), routed, { fetch: opt.fetch, upstreamHeaders: () => result });
+      expect(headerList(opt.calls[0]!)).toEqual(headerList(plain.calls[0]!));
+      expect(opt.calls[0]!.redirect).toBe("follow");
+      expect(opt.calls[0]!.redirect).toBe(plain.calls[0]!.redirect);
+      expect(opt.calls[0]!.url).toBe(plain.calls[0]!.url);
+      expect(opt.calls[0]!.method).toBe(plain.calls[0]!.method);
+    }
+    // x-qs-* sent by a client is NOT stripped for a host that did not opt in.
+    expect(plain.calls[0]!.headers.get("x-qs-client-ip")).toBe("6.6.6.6");
+    expect(plain.calls[0]!.headers.get("x-qs-relay-secret")).toBe("client-owned");
+    expect(plain.calls[0]!.redirect).toBe("follow");
+  });
+
+  it("is only consulted in the routed branch: health, unknown host, passthrough and validation paths never call it", async () => {
+    let called = 0;
+    const upstreamHeaders = () => (called++, { "x-qs-relay-secret": SECRET });
+    const { calls, fetch } = mockFetch();
+    await handle(new Request("https://test.proxy.rulebox.org/_relay/health"), routed, { fetch, upstreamHeaders });
+    await handle(new Request("https://nope.example.org/x"), routed, { fetch, upstreamHeaders });
+    const pass = new Request("https://nope.example.org/y");
+    await handle(pass, routed, { fetch, upstreamHeaders, passthroughUnknown: true });
+    await handle(new Request("https://test.proxy.rulebox.org/.well-known/acme-challenge/abc"), routed, { fetch, upstreamHeaders });
+    expect(called).toBe(0);
+    expect(calls[0]).toBe(pass);
+    expect(calls.every((c) => c.headers.get("x-qs-relay-secret") === null)).toBe(true);
+  });
+
+  it("502 upstream_unreachable if the callback throws, and nothing is forwarded", async () => {
+    const { calls, fetch } = mockFetch();
+    const res = await handle(req(), routed, {
+      fetch,
+      upstreamHeaders: () => {
+        throw new Error("bad");
+      },
+    });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "upstream_unreachable" });
+    expect(calls).toHaveLength(0);
+  });
+});

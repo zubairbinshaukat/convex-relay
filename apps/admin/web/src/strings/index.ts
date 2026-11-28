@@ -4,6 +4,7 @@
  */
 import { activity } from "./activity";
 import { auth } from "./auth";
+import { clientIp } from "./clientIp";
 import { common, glossary } from "./common";
 import { domains } from "./domains";
 import { guide } from "./guide";
@@ -11,6 +12,6 @@ import { layout } from "./layout";
 import { routes } from "./routes";
 import { settings } from "./settings";
 
-export const S = { common, glossary, layout, auth, routes, hostnames: routes.hostnames, domains, activity, settings, guide } as const;
+export const S = { common, glossary, layout, auth, routes, hostnames: routes.hostnames, domains, activity, settings, guide, clientIp } as const;
 export type Glossary = keyof typeof glossary;
 

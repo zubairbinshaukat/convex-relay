@@ -13,7 +13,19 @@ export interface HandleOptions {
   passthroughHost?: (host: string) => boolean;
   /** Override the outbound fetch (tests, other runtimes). Defaults to global fetch. */
   fetch?: (request: Request) => Promise<Response>;
+  /**
+   * Opt-in, per routed request. Called with the upstream host (e.g. `x.convex.site`), the original request and its URL.
+   * Returning `null`/`undefined` leaves the request exactly as without this option. Returning an object opts the request in:
+   * any `x-qs-client-ip` / `x-qs-relay-secret` the client sent is removed, the returned headers are set (an empty object
+   * only clears), and the upstream fetch uses `redirect: "manual"` for this request only. Only the routed branch calls it;
+   * validation paths, health, unknown hosts and passthrough never do. Must not throw or log headers.
+   */
+  upstreamHeaders?: (upstreamHost: string, request: Request, url: URL) => Record<string, string> | null | undefined;
 }
+
+/** Headers the relay owns for opted-in hosts (the client IP it saw and the shared secret that vouches for it). */
+const CLIENT_IP_HEADER = "x-qs-client-ip";
+const RELAY_SECRET_HEADER = "x-qs-relay-secret";
 
 /** Reserved path answered by the relay itself, never forwarded (R4). */
 export const HEALTH_PATH = "/_relay/health";
@@ -108,7 +120,18 @@ export async function handle(
   try {
     // Passing the original request as init keeps method, headers, body (streamed)
     // and any `Upgrade: websocket` header (R2, R3).
-    response = await doFetch(new Request(upstream, request));
+    const out = new Request(upstream, request);
+    const extra = options.upstreamHeaders?.(upstream.hostname, request, url);
+    if (extra === undefined || extra === null) {
+      response = await doFetch(out);
+    } else {
+      // Opted-in host (see `upstreamHeaders`): whatever the client sent as these names is never forwarded, then the
+      // callback's headers are set, and redirects are handed back to the client instead of followed with them.
+      out.headers.delete(CLIENT_IP_HEADER);
+      out.headers.delete(RELAY_SECRET_HEADER);
+      for (const [name, value] of Object.entries(extra)) out.headers.set(name, value);
+      response = await doFetch(new Request(out, { redirect: "manual" }));
+    }
   } catch {
     return json({ error: "upstream_unreachable" }, 502);
   }

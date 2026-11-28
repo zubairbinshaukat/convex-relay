@@ -22,6 +22,7 @@ import { ProgressRing, RequestPath } from "../../ui/visuals";
 import { Tab, TabList, TabPanel, Tabs } from "../../ui/Tabs";
 import { useToast } from "../../ui/Toast";
 import { useZoneActions, useZoneList } from "../domains/hooks";
+import { ClientIpPanel } from "./ClientIpPanel";
 import { DeleteRouteDialog } from "./DeleteRouteDialog";
 import { DnsRecordsPanel } from "./DnsRecordsPanel";
 import { HealthChecklist } from "./HealthChecklist";
@@ -37,7 +38,7 @@ export function RouteDetailDrawer({ id, nav }: { id: string; nav: LocationApi })
     <Dialog
       open
       variant="drawer"
-      size="md"
+      size="wide"
       onClose={nav.close}
       title={data ? data.route.hostname : S.routes.detail.title}
       description={data ? `${data.domain.name} · ${S.routes.kind[data.route.kind]}` : undefined}
@@ -293,6 +294,12 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: Locati
         </div>
         {toggle.error && !isConflict(toggle.error) ? <ErrorMessage error={toggle.error} /> : null}
       </section>
+
+      <ClientIpPanel
+        target={route.target}
+        siteTarget={all.find((r) => r.kind === "site")?.target ?? null}
+        relaySiteHosts={entries.flatMap((e) => (e.site ? [e.site.hostname] : []))}
+      />
 
       <p className="text-sm text-muted">{S.routes.detail.note}</p>
 
