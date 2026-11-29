@@ -147,7 +147,7 @@ export const api = {
 
   /**
    * Real visitor IP (relay secret CLIENT_IP_SECRETS). Saved here so the dashboard can show the whole merged value; the
-   * admin never writes the Worker secret. Every write answers with the full state again.
+   * owner pastes it into the relay or lets the admin apply it (applyRelay). Every write answers with the full state again.
    */
   clientIp: {
     list: (signal?: AbortSignal) => request("/api/client-ip", { schema: clientIpListResponseSchema, signal }),
@@ -164,6 +164,12 @@ export const api = {
     importJson: (json: string) => request("/api/client-ip/import", { method: "POST", body: { json }, schema: clientIpImportResponseSchema }),
     /** "I've updated the relay secret": 409 `client_ip_changed` when the value changed after it was copied. */
     markApplied: (version: string) => request("/api/client-ip/applied", { method: "POST", body: { version }, schema: clientIpListResponseSchema }),
+    /**
+     * "Apply to relay": the admin writes the relay Worker's CLIENT_IP_SECRETS secret through Cloudflare (a new Worker
+     * version is deployed). Refused before Cloudflare is called when `version` is stale, the line is empty, too big or
+     * leaves an app out; on success the line is marked applied.
+     */
+    applyRelay: (version: string) => request("/api/client-ip/apply-relay", { method: "POST", body: { version }, schema: clientIpListResponseSchema }),
   },
 
   audit: (

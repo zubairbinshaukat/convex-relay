@@ -84,6 +84,25 @@ export const clientIp = {
     tooBig: (bytes: number) => `This line is ${bytes} bytes. Cloudflare allows at most 5 KB per secret, so the relay may refuse it.`,
     skipped: (hosts: string) => `Left out because their secret can't be read: ${hosts}. Rotate them.`,
   },
+  apply: {
+    button: "Apply to relay",
+    title: "Apply to relay?",
+    body: (count: number, hosts: string) =>
+      `Replace the relay's CLIENT_IP_SECRETS with this line? It lists ${count === 1 ? "1 app" : `${count} apps`}: ${hosts}. Apps not in this list lose real visitor IP.`,
+    restart: "The relay restarts with the new secret in a few seconds. Cloudflare makes and deploys a new version of the relay Worker for this change.",
+    confirm: "Apply",
+    toast: "Relay updated",
+    toastBody: "The relay is switching to the new CLIENT_IP_SECRETS.",
+    changed: "The line changed after you opened this. Close this window, check the new line, then apply it again.",
+    errors: {
+      client_ip_unreadable: "A saved secret can't be read, so its app would be dropped from the line. Rotate it first, then apply again.",
+      client_ip_incomplete: "An app has no path, so it would be dropped from the line. Give it a path or remove it, then apply again.",
+      client_ip_empty: "There is nothing to apply: with no apps the line would turn Real visitor IP off for every app. Add an app first.",
+      client_ip_too_big: "The line is over Cloudflare's 5 KB limit for one secret. Remove an app or some paths, then apply again.",
+      missing_permission: "The admin's Cloudflare token can't edit Workers. Add \"Account > Workers Scripts > Edit\" to it, or paste the line by hand.",
+      cloudflare_not_found: "Cloudflare can't find the relay Worker. Check RELAY_WORKER_NAME, or paste the line by hand.",
+    } as Record<string, string>,
+  },
   account: {
     title: "Real visitor IP",
     help: "Every app's entry of the relay secret CLIENT_IP_SECRETS, saved in this admin so you can copy the whole line.",

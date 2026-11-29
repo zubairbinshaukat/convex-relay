@@ -1,8 +1,8 @@
 /**
  * "Real visitor IP": the admin keeps every app's entry of the relay secret `CLIENT_IP_SECRETS` (apps/relay/src/index.ts,
- * `parseClientIpSecrets`) so the owner can copy the whole, merged value instead of keeping it by hand. The admin never
- * writes the Worker secret itself. The rules here are the relay's rules, so a value built or accepted here is one the
- * relay parses.
+ * `parseClientIpSecrets`) so the owner can copy the whole, merged value instead of keeping it by hand. The rules here are the relay's rules, so a value built or accepted here is one the
+ * relay parses. The owner can paste the value into the relay by hand, or have the admin write that one secret
+ * ("Apply to relay", `POST /api/client-ip/apply-relay`).
  */
 import { z } from "zod";
 
@@ -74,6 +74,9 @@ export const clientIpImportRequestSchema = z.strictObject({ json: z.string().max
 
 /** `POST /api/client-ip/applied`: the owner pasted the combined value of this `version` into the relay. */
 export const clientIpAppliedRequestSchema = z.strictObject({ version: z.string().min(1).max(64) });
+
+/** `POST /api/client-ip/apply-relay`: write the combined value of this `version` into the relay Worker's secret. */
+export const clientIpApplyRelayRequestSchema = z.strictObject({ version: z.string().min(1).max(64) });
 
 export interface ClientIpEntryInput {
   siteHost: string;

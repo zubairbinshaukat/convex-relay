@@ -48,6 +48,10 @@ export const ERR = {
   clientIpExists: "client_ip_exists",
   clientIpChanged: "client_ip_changed",
   invalidClientIpJson: "invalid_client_ip_json",
+  clientIpUnreadable: "client_ip_unreadable",
+  clientIpIncomplete: "client_ip_incomplete",
+  clientIpEmpty: "client_ip_empty",
+  clientIpTooBig: "client_ip_too_big",
   // something that existed is gone
   routeNotFound: "route_not_found",
   deploymentNotFound: "deployment_not_found",

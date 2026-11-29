@@ -48,6 +48,7 @@ export const activity = {
     "client_ip.delete": "Real visitor IP removed",
     "client_ip.import": "Real visitor IP imports",
     "client_ip.applied": "Relay secret marked as updated",
+    "client_ip.apply_relay": "Relay secret updated from the admin",
     // Planned (external domains), not emitted by the API yet.
     "external_domain.create": "External domains added",
   } as Record<string, string>,
@@ -79,6 +80,7 @@ export const activity = {
       "client_ip.delete": (a: string, s: string) => `${a} removed Real visitor IP for ${s}`,
       "client_ip.import": (a: string) => `${a} imported the CLIENT_IP_SECRETS line`,
       "client_ip.applied": (a: string) => `${a} marked the relay's CLIENT_IP_SECRETS as updated`,
+      "client_ip.apply_relay": (a: string) => `${a} updated the relay's CLIENT_IP_SECRETS`,
       "external_domain.create": (a: string, s: string) => `${a} added the external domain ${s}`,
       "external_domain.delete": (a: string, s: string) => `${a} removed the external domain ${s}`,
       "external_domain.route": (a: string, s: string) => `${a} recreated the relay route of ${s}`,
@@ -95,6 +97,7 @@ export const activity = {
       "route.update": (a: string, s: string) => `${a} tried to edit ${s}, but it failed`,
       "route.delete": (a: string, s: string) => `${a} tried to delete ${s}, but it failed`,
       "transfer.import": (a: string) => `${a} imported a setup, but some items failed`,
+      "client_ip.apply_relay": (a: string) => `${a} tried to update the relay's CLIENT_IP_SECRETS, but it did not go through`,
     } as Record<string, (actor: string, subject: string) => string>,
     fallbackOk: (a: string, action: string, s: string) => `${a}: ${action}${s ? ` · ${s}` : ""}`,
     fallbackError: (a: string, action: string, s: string) => `${a}: ${action}${s ? ` · ${s}` : ""} failed`,

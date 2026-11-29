@@ -2,7 +2,7 @@ import { WORKER_SECRET_MAX_BYTES, parseClientIpSecretsImport, type ClientIpConfi
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, RotateCw, Upload } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
-import { hasCode } from "../../api/client";
+import { ApiError, hasCode } from "../../api/client";
 import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
 import { qk } from "../../api/queries";
@@ -55,15 +55,75 @@ function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => voi
   );
 }
 
+/** The hosts in a combined line (no secrets), for the confirm text. */
+function hostsOf(json: string): string[] {
+  try {
+    return Object.keys(JSON.parse(json) as Record<string, unknown>);
+  } catch {
+    return [];
+  }
+}
+
 /**
- * The full CLIENT_IP_SECRETS value built from every saved entry, one line, with Copy and the "changed since you last
- * updated the relay" state. The admin never writes the Worker secret: the owner pastes it and says so here.
+ * Confirm before "Apply to relay". It sends the `version` of the line it was opened with, so a line that changed in the
+ * meantime is refused by the server instead of being applied unseen; the window then asks to be closed and reopened.
+ */
+export function ApplyRelayDialog({ version, hosts, onClose, onApplied }: { version: string; hosts: string[]; onClose: () => void; onApplied: () => void }) {
+  const toast = useToast();
+  const store = useStoreClientIp();
+  const qc = useQueryClient();
+  const A = T.apply;
+  const apply = useMutation({
+    mutationFn: () => api.clientIp.applyRelay(version),
+    onSuccess: (next) => {
+      store(next);
+      toast({ title: A.toast, description: A.toastBody });
+      onApplied();
+      onClose();
+    },
+    // Whatever went wrong, show what the server has now.
+    onError: () => void qc.invalidateQueries({ queryKey: qk.clientIp }),
+  });
+  const changed = hasCode(apply.error, ERR.clientIpChanged);
+  const known = apply.error instanceof ApiError ? A.errors[apply.error.code] : undefined;
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={A.title}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={apply.isPending}>{S.common.cancel}</Button>
+          <Button variant="primary" loading={apply.isPending} disabled={changed} onClick={() => apply.mutate()} data-autofocus>{A.confirm}</Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p>{A.body(hosts.length, hosts.join(", "))}</p>
+        <p className="text-muted">{A.restart}</p>
+        {changed ? (
+          <Callout tone="warn" urgent>{A.changed}</Callout>
+        ) : known ? (
+          <Callout tone="bad" urgent>{known}</Callout>
+        ) : apply.error ? (
+          <ErrorMessage error={apply.error} />
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * The full CLIENT_IP_SECRETS value built from every saved entry, one line, with Copy, "Apply to relay" (the admin writes
+ * the relay secret through Cloudflare) and the "changed since you last updated the relay" state. Pasting it by hand and
+ * pressing "I've updated the relay secret" stays as the fallback.
  */
 export function CombinedJson({ state, headingLevel = "h4" }: { state: ClientIpListResponse; headingLevel?: "h3" | "h4" }) {
   const toast = useToast();
   const store = useStoreClientIp();
   const qc = useQueryClient();
   const [shown, setShown] = useState(false);
+  const [applying, setApplying] = useState<{ version: string; hosts: string[] } | null>(null);
   const { combined, pending, applied } = state;
   const mark = useMutation({
     mutationFn: () => api.clientIp.markApplied(combined.version),
@@ -94,7 +154,17 @@ export function CombinedJson({ state, headingLevel = "h4" }: { state: ClientIpLi
             <p className="text-sm font-semibold" id={labelId}>{T.combined.label}</p>
             <div className="flex flex-wrap gap-2">
               {combined.entries > 0 ? <RevealButton shown={shown} onToggle={() => setShown((v) => !v)} /> : null}
-              <CopyButton text={combined.json} ariaLabel={T.combined.copyAria} variant="primary" />
+              <CopyButton text={combined.json} ariaLabel={T.combined.copyAria} />
+              {combined.entries > 0 ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={combined.skipped.length > 0 || combined.bytes > WORKER_SECRET_MAX_BYTES}
+                  onClick={() => setApplying({ version: combined.version, hosts: hostsOf(combined.json) })}
+                >
+                  {T.apply.button}
+                </Button>
+              ) : null}
             </div>
           </div>
           <pre
@@ -123,6 +193,7 @@ export function CombinedJson({ state, headingLevel = "h4" }: { state: ClientIpLi
           {mark.error && !hasCode(mark.error, ERR.clientIpChanged) ? <ErrorMessage error={mark.error} /> : null}
         </>
       )}
+      {applying ? <ApplyRelayDialog version={applying.version} hosts={applying.hosts} onClose={() => setApplying(null)} onApplied={() => mark.reset()} /> : null}
     </section>
   );
 }

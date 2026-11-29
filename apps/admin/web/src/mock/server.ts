@@ -29,6 +29,7 @@ import {
   buildClientIpSecretsJson,
   buildHostnamePair,
   clientIpAppliedRequestSchema,
+  clientIpApplyRelayRequestSchema,
   clientIpCreateRequestSchema,
   clientIpImportRequestSchema,
   clientIpImportResponseSchema,
@@ -1490,6 +1491,17 @@ export function createMockServer(options: MockOptions = {}): MockServer {
     state.clientIp.appliedVersion = b.version;
     state.clientIp.appliedAt = stamp();
     log("client_ip.applied", null, "ok", `entries=${current.combined.entries}`);
+    return clientIpState();
+  });
+
+  on("POST", "/api/client-ip/apply-relay", true, clientIpListResponseSchema, ({ body }) => {
+    const b = parseBody(clientIpApplyRelayRequestSchema, body);
+    const current = clientIpState();
+    if (b.version !== current.combined.version) throw fail(409, "client_ip_changed", "The combined value changed after you opened this.", "Review the new line, then apply it again.", undefined, { version: current.combined.version });
+    if (current.combined.entries === 0) throw fail(409, "client_ip_empty", "There is nothing to apply: the line has no apps, and applying it would turn Real visitor IP off for every app.", "Add an app first. To turn it off on purpose, change the relay secret by hand.");
+    state.clientIp.appliedVersion = b.version;
+    state.clientIp.appliedAt = stamp();
+    log("client_ip.apply_relay", null, "ok", `entries=${current.combined.entries}`);
     return clientIpState();
   });
 

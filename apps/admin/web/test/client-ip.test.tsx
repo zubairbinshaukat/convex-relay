@@ -1,6 +1,6 @@
 import type { ClientIpConfigDto } from "@convex-relay/shared";
 import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CLIENT_IP_ENV_VAR,
   buildAgentPrompt,
@@ -306,5 +306,140 @@ describe("Deleting an app with a Real visitor IP entry", () => {
   it("keeps it as unlinked when unticked", async () => {
     const h = await setup(true);
     expect(h.server.state.clientIp.configs.some((c) => c.id === "cip-notes")).toBe(true);
+  });
+});
+
+describe("Apply to relay", () => {
+  const LINE_BODY = "Replace the relay's CLIENT_IP_SECRETS with this line? It lists 2 apps: calm-otter-456.convex.site, lonely-heron-111.convex.site. Apps not in this list lose real visitor IP.";
+
+  /** Mounts a demo whose saved line was never applied, opens an app's panel and returns its Real visitor IP section. */
+  async function pendingPanel() {
+    const h = mountApp("demo");
+    h.server.state.clientIp.appliedVersion = null;
+    h.server.state.clientIp.appliedAt = null;
+    await loginAsDemo(h.user);
+    return { h, ...(await openPanel("rt-1")) };
+  }
+
+  it("shows a primary button next to the combined line and keeps the manual fallback", async () => {
+    const { panel } = await pendingPanel();
+    const apply = panel.getByRole("button", { name: "Apply to relay" });
+    expect(apply).toBeEnabled();
+    expect(apply.className).toMatch(/bg-primary/);
+    expect(panel.getByRole("button", { name: "Copy the whole CLIENT_IP_SECRETS line" })).toBeInTheDocument();
+    expect(panel.getByRole("button", { name: "I've updated the relay secret" })).toBeInTheDocument();
+  });
+
+  it("asks first with simple words; Cancel changes nothing", async () => {
+    const { h, panel } = await pendingPanel();
+    await h.user.click(panel.getByRole("button", { name: "Apply to relay" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    expect(dialog.getByText(LINE_BODY)).toBeInTheDocument();
+    expect(dialog.getByText(/The relay restarts with the new secret in a few seconds\./)).toBeInTheDocument();
+    expect(dialog.getByText(/Cloudflare makes and deploys a new version of the relay Worker/)).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Apply" })).toBeEnabled();
+    await h.user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Apply to relay?" })).not.toBeInTheDocument());
+    expect(h.server.state.clientIp.appliedVersion).toBeNull();
+    expect(panel.getAllByText("Relay update needed").length).toBeGreaterThan(0);
+  });
+
+  it("is busy while Cloudflare answers, then closes, says 'Relay updated' and the line is up to date", async () => {
+    const { h, panel } = await pendingPanel();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow = (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes("/api/client-ip/apply-relay") ? gate.then(() => h.server.fetch(input, init)) : h.server.fetch(input, init);
+    vi.stubGlobal("fetch", slow);
+
+    await h.user.click(panel.getByRole("button", { name: "Apply to relay" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    await h.user.click(dialog.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Apply" })).toHaveAttribute("aria-busy", "true"));
+    expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(h.server.state.clientIp.appliedVersion).toBeNull();
+
+    release();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Apply to relay?" })).not.toBeInTheDocument());
+    expect(await screen.findByText("Relay updated")).toBeInTheDocument();
+    expect(h.server.state.clientIp.appliedVersion).not.toBeNull();
+    await waitFor(() => expect(panel.getByText(/The relay has this version/)).toBeInTheDocument());
+    expect(panel.queryByText("Relay update needed")).not.toBeInTheDocument();
+    expect(panel.queryByText(/The line changed after you loaded it/)).not.toBeInTheDocument();
+  });
+
+  it("the 'changed since you copied it' hint goes away after a successful apply", async () => {
+    const { h, panel } = await pendingPanel();
+    // Mark with a stale version first: the server refuses and the hint shows.
+    await h.user.click(panel.getByRole("button", { name: "I've updated the relay secret" }));
+    await waitFor(() => expect(h.server.state.clientIp.appliedVersion).not.toBeNull());
+    h.server.state.clientIp.appliedVersion = null; // pending again, as if the line had changed
+    await h.user.click(panel.getByRole("button", { name: "Apply to relay" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    await h.user.click(dialog.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Apply to relay?" })).not.toBeInTheDocument());
+    expect(panel.queryByText(/The line changed after you loaded it/)).not.toBeInTheDocument();
+  });
+
+  it("a line that changed while the window was open is refused; Apply is disabled until it is reopened", async () => {
+    const { h, panel } = await pendingPanel();
+    await h.user.click(panel.getByRole("button", { name: "Apply to relay" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    // Someone adds an app elsewhere after the window opened.
+    const t = "2026-11-01T00:00:00.000Z";
+    h.server.state.clientIp.configs.push({ id: "cip-new", siteHost: "gentle-lark-318.convex.site", deploymentGroup: null, paths: ["/a"], secret: "f".repeat(64), secretSetAt: t, createdAt: t, updatedAt: t });
+    await h.user.click(dialog.getByRole("button", { name: "Apply" }));
+    expect(await dialog.findByText("The line changed after you opened this. Close this window, check the new line, then apply it again.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+    expect(h.server.state.clientIp.appliedVersion).toBeNull();
+
+    await h.user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(panel.getByText("3 apps")).toBeInTheDocument());
+    await h.user.click(panel.getByRole("button", { name: "Apply to relay" }));
+    const again = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    expect(again.getByText(/It lists 3 apps: calm-otter-456\.convex\.site, gentle-lark-318\.convex\.site, lonely-heron-111\.convex\.site\./)).toBeInTheDocument();
+    expect(again.getByRole("button", { name: "Apply" })).toBeEnabled();
+  });
+
+  it.each([
+    [409, "client_ip_unreadable", /A saved secret can't be read/],
+    [409, "client_ip_empty", /There is nothing to apply/],
+    [409, "client_ip_too_big", /over Cloudflare's 5 KB limit/],
+    [403, "missing_permission", /Account > Workers Scripts > Edit/],
+    [404, "cloudflare_not_found", /Cloudflare can't find the relay Worker/],
+  ])("shows a clear message for %i %s and stays open to retry", async (status, code, message) => {
+    const { h, panel } = await pendingPanel();
+    await h.user.click(panel.getByRole("button", { name: "Apply to relay" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    h.server.controls.failNext(status, code);
+    await h.user.click(dialog.getByRole("button", { name: "Apply" }));
+    expect(await dialog.findByText(message)).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Apply" })).toBeEnabled();
+    expect(h.server.state.clientIp.appliedVersion).toBeNull();
+    expect(screen.queryByText("Relay updated")).not.toBeInTheDocument();
+  });
+
+  it("an error without its own text shows the server's message and hint", async () => {
+    const { h, panel } = await pendingPanel();
+    await h.user.click(panel.getByRole("button", { name: "Apply to relay" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    h.server.controls.failNext(502, "cloudflare_unavailable");
+    await h.user.click(dialog.getByRole("button", { name: "Apply" }));
+    expect(await dialog.findByText("Forced failure for testing.")).toBeInTheDocument();
+  });
+
+  it("is also in Settings next to the combined line", async () => {
+    const h = mountApp("demo");
+    h.server.state.clientIp.appliedVersion = null;
+    await loginAsDemo(h.user);
+    window.location.hash = "#settings";
+    const heading = await screen.findByRole("heading", { name: "Real visitor IP", level: 2 });
+    const card = within(heading.closest("section, div.space-y-4") as HTMLElement);
+    await h.user.click(await card.findByRole("button", { name: "Apply to relay" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Apply to relay?" }));
+    await h.user.click(dialog.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(h.server.state.clientIp.appliedVersion).not.toBeNull());
+    expect(await card.findByText(/The relay has this version/)).toBeInTheDocument();
   });
 });

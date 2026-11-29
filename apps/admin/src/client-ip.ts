@@ -1,5 +1,8 @@
 import {
+  CLIENT_IP_SECRETS_NAME,
+  WORKER_SECRET_MAX_BYTES,
   buildClientIpSecretsJson,
+  clientIpApplyRelayRequestSchema,
   clientIpAppliedRequestSchema,
   clientIpCreateRequestSchema,
   clientIpIdSchema,
@@ -18,6 +21,7 @@ import { Hono, type Context } from "hono";
 import { auditBestEffort } from "./audit.js";
 import { hmacSha256Hex, randomBytes, toHex, utf8 } from "./crypto/bytes.js";
 import { decryptString, encryptString } from "./crypto/secrets.js";
+import { cf, isConfigured, toApiError } from "./cloudflare.js";
 import type { AppEnv } from "./env.js";
 import { ApiError } from "./errors.js";
 import { readJson, validate } from "./http.js";
@@ -25,8 +29,8 @@ import { nextTimestamp } from "./time.js";
 
 /**
  * Real visitor IP (relay secret CLIENT_IP_SECRETS). Every app's host, paths and secret are saved here so the dashboard
- * can show the whole merged value to paste into the relay. Nothing here writes the Worker secret, deploys anything or
- * calls Cloudflare. Secrets are encrypted at rest with a key derived from SESSION_SECRET (like the TOTP secret) and never
+ * can show the whole merged value to paste into the relay, or write it there with "Apply to relay" (the one place
+ * that calls Cloudflare). Secrets are encrypted at rest with a key derived from SESSION_SECRET (like the TOTP secret) and never
  * go into the audit log.
  */
 export const clientIpRoutes = new Hono<AppEnv>();
@@ -309,12 +313,88 @@ clientIpRoutes.post("/applied", async (c) => {
       { version: current.combined.version },
     );
   }
-  const now = nextTimestamp(null);
-  await db
-    .prepare("INSERT INTO client_ip_state (id, applied_version, applied_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET applied_version = excluded.applied_version, applied_at = excluded.applied_at")
-    .bind(body.version, now)
-    .run();
+  await markApplied(db, body.version);
   await auditBestEffort(db, { actor: c.get("session").username, action: "client_ip.applied", subject: null, result: "ok", detail: `entries=${current.combined.entries}` });
+  return c.json(await buildState(c));
+});
+
+const markApplied = (db: D1Database, version: string): Promise<unknown> =>
+  db
+    .prepare("INSERT INTO client_ip_state (id, applied_version, applied_at) VALUES (1, ?1, ?2) ON CONFLICT(id) DO UPDATE SET applied_version = excluded.applied_version, applied_at = excluded.applied_at")
+    .bind(version, nextTimestamp(null))
+    .run();
+
+// ---------------------------------------------------------------------------
+// POST /api/client-ip/apply-relay  ("Apply to relay": the admin writes the relay Worker secret itself)
+// ---------------------------------------------------------------------------
+
+/**
+ * Many live proxies share the relay Worker, so this only goes ahead when the line is exactly what the dashboard showed
+ * and is complete: a stale version, an unreadable secret (the line would silently drop that app), an empty line (it
+ * would switch the feature off for everyone) or a line over Cloudflare's 5 KB limit is refused before Cloudflare is called.
+ * Only the one secret binding is written; the line and the secrets in it never reach the audit log or a response.
+ */
+clientIpRoutes.post("/apply-relay", async (c) => {
+  const body = await readJson(c, clientIpApplyRelayRequestSchema);
+  const db = c.env.DB;
+  const actor = c.get("session").username;
+  const refuse = async (error: ApiError): Promise<never> => {
+    await auditBestEffort(db, { actor, action: "client_ip.apply_relay", subject: null, result: "error", detail: `rejected: ${error.code}` });
+    throw error;
+  };
+
+  const current = await buildState(c);
+  const { combined } = current;
+  if (body.version !== combined.version) {
+    return refuse(
+      new ApiError(409, "client_ip_changed", "The combined value changed after you opened this.", "Review the new line, then apply it again.", {}, { version: combined.version }),
+    );
+  }
+  if (current.configs.some((config) => config.secret === null)) {
+    return refuse(
+      new ApiError(
+        409,
+        "client_ip_unreadable",
+        "A saved secret cannot be read, so its app would be dropped from the line.",
+        "Rotate the secret of the app marked as unreadable, then apply again.",
+        {},
+        { hosts: combined.skipped },
+      ),
+    );
+  }
+  if (combined.skipped.length > 0) {
+    return refuse(
+      new ApiError(409, "client_ip_incomplete", "An app has no path, so it would be dropped from the line.", "Give it at least one path or remove it, then apply again.", {}, { hosts: combined.skipped }),
+    );
+  }
+  if (combined.entries === 0) {
+    return refuse(
+      new ApiError(409, "client_ip_empty", "There is nothing to apply: the line has no apps, and applying it would turn Real visitor IP off for every app.", "Add an app first. To turn it off on purpose, change the relay secret by hand."),
+    );
+  }
+  if (combined.bytes > WORKER_SECRET_MAX_BYTES) {
+    return refuse(
+      new ApiError(409, "client_ip_too_big", `The line is ${combined.bytes} bytes; Cloudflare allows ${WORKER_SECRET_MAX_BYTES} for one secret.`, "Remove an app or some paths, then apply again."),
+    );
+  }
+  if (!isConfigured(c.env.RELAY_WORKER_NAME)) {
+    return refuse(
+      new ApiError(503, "server_misconfigured", "The relay Worker name is not configured: RELAY_WORKER_NAME.", "Set RELAY_WORKER_NAME in apps/admin/wrangler.toml and redeploy."),
+    );
+  }
+
+  try {
+    await cf(c).putWorkerSecret(c.env.RELAY_WORKER_NAME, { name: CLIENT_IP_SECRETS_NAME, text: combined.json });
+  } catch (error) {
+    const mapped = toApiError(error);
+    // Nothing is marked applied. Only the error code is recorded: never the value.
+    await auditBestEffort(db, { actor, action: "client_ip.apply_relay", subject: null, result: "error", detail: `cloudflare: ${mapped instanceof ApiError ? mapped.code : "unknown"}` });
+    throw mapped;
+  }
+
+  // What was sent is `body.version`, even if an app changed while Cloudflare was answering: the state then shows it as pending.
+  await markApplied(db, body.version);
+  await auditBestEffort(db, { actor, action: "client_ip.apply_relay", subject: null, result: "ok", detail: `entries=${combined.entries}` });
   return c.json(await buildState(c));
 });
 

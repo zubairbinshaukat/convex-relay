@@ -53,6 +53,7 @@ const ENDPOINTS: Endpoint[] = [
   { method: "DELETE", path: `/api/client-ip/${ROUTE}`, workStatus: 404 },
   { method: "POST", path: "/api/client-ip/import", body: { json: '{"gallant-civet-568.convex.site":{"secret":"abc","paths":["/a"]}}' } },
   { method: "POST", path: "/api/client-ip/applied", body: { version: "not-the-current-one" }, workStatus: 409 },
+  { method: "POST", path: "/api/client-ip/apply-relay", body: { version: "not-the-current-one" }, workStatus: 409 },
   { method: "GET", path: "/api/export" },
   { method: "POST", path: "/api/import?dryRun=1", body: { version: 1, exportedAt: "2026-11-27T00:00:00.000Z", domains: [], deployments: [] } },
   { method: "POST", path: "/api/import", body: { version: 1, exportedAt: "2026-11-27T00:00:00.000Z", domains: [], deployments: [] } },

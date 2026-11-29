@@ -46,6 +46,21 @@ describe("operations", () => {
     expect(init.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
   });
 
+  it("putWorkerSecret PUTs one secret_text binding of the named script, with the Workers Scripts permission on 403", async () => {
+    const { client, fetchMock } = setup(ok({ name: "CLIENT_IP_SECRETS", type: "secret_text" }), fail(403, [{ code: 10000, message: "Authentication error" }]));
+    await expect(client.putWorkerSecret("relay", { name: "CLIENT_IP_SECRETS", text: "{}" })).resolves.toBeUndefined();
+    const { url, init } = lastCall(fetchMock);
+    expect(url.href).toBe("https://api.cloudflare.com/client/v4/accounts/acct1/workers/scripts/relay/secrets");
+    expect(init.method).toBe("PUT");
+    expect(init.headers["authorization"]).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.parse(String(init.body))).toEqual({ name: "CLIENT_IP_SECRETS", text: "{}", type: "secret_text" });
+
+    const error = await client.putWorkerSecret("re/lay", { name: "X", text: "v" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CfApiError);
+    expect((error as CfApiError).missingPermissions).toEqual([PERMISSIONS.workersScriptsEdit]);
+    expect(lastCall(fetchMock, 1).url.pathname).toBe("/client/v4/accounts/acct1/workers/scripts/re%2Flay/secrets");
+  });
+
   it("listZones follows pagination", async () => {
     const { client, fetchMock } = setup(
       ok([{ id: "z1", name: "a.org", status: "active", account: { id: "acct1" } }], { result_info: { page: 1, per_page: 50, total_pages: 2 } }),

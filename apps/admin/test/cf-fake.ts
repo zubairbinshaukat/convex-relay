@@ -130,6 +130,9 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
     proxied: r.proxied,
   }));
   let sequence = 0;
+  /** Worker scripts that exist (the relay by default) and the secrets set on them, keyed `<script>/<name>`. */
+  const workerScripts = new Set<string>(["relay"]);
+  const workerSecrets = new Map<string, string>();
 
   // Cloudflare for SaaS (Mode B). By default every zone is a fully set up host zone: Custom Hostnames enabled and a
   // fallback origin `saas.<zone>` that is active. Tests break one piece at a time with the setters below.
@@ -231,6 +234,17 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
         if (at >= 0) dnsRecords.splice(at, 1);
         return ok({ id: domain.id });
       }
+    }
+
+    // Worker secrets. Like Cloudflare, the answer carries the name and type only.
+    const secretPath = new RegExp(`^/accounts/${FAKE_ACCOUNT}/workers/scripts/([^/]+)/secrets$`).exec(path);
+    if (secretPath && method === "PUT") {
+      const input = body as { name?: string; text?: string; type?: string };
+      if (typeof input.name !== "string" || typeof input.text !== "string" || input.type !== "secret_text") return fail(400, "Bad secret body", 10013);
+      const script = decodeURIComponent(secretPath[1] as string);
+      if (!workerScripts.has(script)) return fail(404, "This Worker does not exist on your account", 10007);
+      workerSecrets.set(`${script}/${input.name}`, input.text);
+      return ok({ name: input.name, type: "secret_text" });
     }
 
     const zonePath = /^\/zones\/([^/]+)(\/.*)?$/.exec(path);
@@ -457,6 +471,13 @@ export function fakeCloudflare(config: FakeCfConfig = {}) {
       tokenStatus = status;
     },
     echOf: (id: string) => ech.get(id) ?? "on",
+    /** The value of a Worker secret as Cloudflare would hold it, or `undefined` when it was never set. */
+    workerSecret: (script: string, name: string): string | undefined => workerSecrets.get(`${script}/${name}`),
+    /** Which Worker scripts exist on the fake account. */
+    setWorkerScripts(...names: string[]): void {
+      workerScripts.clear();
+      for (const n of names) workerScripts.add(n);
+    },
     callsTo: (method: string, pathPrefix: string) => calls.filter((c) => c.method === method && c.path.startsWith(pathPrefix)),
   };
 }

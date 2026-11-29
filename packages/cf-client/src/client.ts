@@ -280,6 +280,21 @@ export class CfClient {
     return toWorkersDomain(this.#parse("putWorkersDomain", workersDomainSchema, result));
   }
 
+  /**
+   * `PUT /accounts/{accountId}/workers/scripts/{scriptName}/secrets {name, text, type: "secret_text"}`: sets one secret
+   * binding of a Worker and leaves every other binding alone. Cloudflare creates and deploys a new Worker version for it.
+   * The answer (which can echo the value) is checked for success only and never returned.
+   */
+  async putWorkerSecret(scriptName: string, input: { name: string; text: string }): Promise<void> {
+    await this.#request({
+      operation: "putWorkerSecret",
+      method: "PUT",
+      path: `/accounts/${encodeURIComponent(this.#accountId)}/workers/scripts/${encodeURIComponent(scriptName)}/secrets`,
+      body: { name: input.name, text: input.text, type: "secret_text" },
+      permissions: [PERMISSIONS.workersScriptsEdit],
+    });
+  }
+
   /** `DELETE /accounts/{accountId}/workers/domains/{domainId}`. */
   async deleteWorkersDomain(domainId: string): Promise<void> {
     await this.#request({
