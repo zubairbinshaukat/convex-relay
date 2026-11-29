@@ -18,6 +18,7 @@ export const qk = {
   route: (id: string) => ["routes", id] as const,
   audit: (filters: { action: string; from: string; to: string }) => ["audit", filters] as const,
   externalDomains: ["external-domains"] as const,
+  clientIp: ["client-ip"] as const,
   hostZoneSetup: (key: string) => ["host-zone-setup", key] as const,
 };
 
@@ -148,6 +149,16 @@ export function useHostZoneSetup(source: { domainId: string } | { hostZoneId: st
     queryKey: qk.hostZoneSetup(key),
     queryFn: ({ signal }) => (source !== null && "domainId" in source ? api.externalDomains.setup(source.domainId, signal) : api.externalDomains.setupFor((source as { hostZoneId: string }).hostZoneId, (source as { proxyBase: string }).proxyBase, signal)),
     enabled: source !== null,
+    staleTime: STALE.config,
+    retry: false,
+  });
+}
+
+/** Real visitor IP: every saved entry and the combined CLIENT_IP_SECRETS value. Writes put their answer straight into the cache. */
+export function useClientIp() {
+  return useQuery({
+    queryKey: qk.clientIp,
+    queryFn: ({ signal }) => api.clientIp.list(signal),
     staleTime: STALE.config,
     retry: false,
   });

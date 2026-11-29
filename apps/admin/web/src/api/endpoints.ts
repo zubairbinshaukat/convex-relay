@@ -1,5 +1,7 @@
 import {
   auditListResponseSchema,
+  clientIpImportResponseSchema,
+  clientIpListResponseSchema,
   authStatusSchema,
   deploymentCreateResponseSchema,
   deploymentDeleteResponseSchema,
@@ -141,6 +143,27 @@ export const api = {
     /** The same checklist before the domain exists (the Add form). */
     setupFor: (hostZoneId: string, proxyBase: string, signal?: AbortSignal) =>
       request("/api/external-domains/setup", { query: { hostZoneId, proxyBase }, schema: hostZoneSetupResponseSchema, signal }),
+  },
+
+  /**
+   * Real visitor IP (relay secret CLIENT_IP_SECRETS). Saved here so the dashboard can show the whole merged value; the
+   * admin never writes the Worker secret. Every write answers with the full state again.
+   */
+  clientIp: {
+    list: (signal?: AbortSignal) => request("/api/client-ip", { schema: clientIpListResponseSchema, signal }),
+    /** Generate: saves host and paths and makes the first secret on the server. */
+    create: (body: { siteHost: string; paths: string[]; deploymentGroup: string | null }) =>
+      request("/api/client-ip", { method: "POST", body, schema: clientIpListResponseSchema }),
+    /** Host and paths only (and linking to an app). The secret is never edited, only rotated. */
+    patch: (id: string, body: { siteHost?: string; paths?: string[]; deploymentGroup?: string; expectedUpdatedAt: string }) =>
+      request(`/api/client-ip/${encodeURIComponent(id)}`, { method: "PATCH", body, schema: clientIpListResponseSchema }),
+    rotate: (id: string, body: { expectedUpdatedAt: string }) =>
+      request(`/api/client-ip/${encodeURIComponent(id)}/rotate`, { method: "POST", body, schema: clientIpListResponseSchema }),
+    remove: (id: string) => request(`/api/client-ip/${encodeURIComponent(id)}`, { method: "DELETE", schema: clientIpListResponseSchema }),
+    /** One-time import of the value that is live on the relay. */
+    importJson: (json: string) => request("/api/client-ip/import", { method: "POST", body: { json }, schema: clientIpImportResponseSchema }),
+    /** "I've updated the relay secret": 409 `client_ip_changed` when the value changed after it was copied. */
+    markApplied: (version: string) => request("/api/client-ip/applied", { method: "POST", body: { version }, schema: clientIpListResponseSchema }),
   },
 
   audit: (

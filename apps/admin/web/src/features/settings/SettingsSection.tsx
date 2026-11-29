@@ -13,6 +13,7 @@ import { Callout, Card, Skeleton } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
 import { useAuth } from "../auth/AuthContext";
 import { DataCard } from "./DataCard";
+import { ClientIpCard } from "../clientIp/ClientIpCard";
 import { PageHeader, ProgressRing } from "../../ui/visuals";
 
 /** A tiny drawing of the dashboard in each theme, used on the appearance picker. Decorative. */
@@ -36,6 +37,7 @@ export function SettingsSection() {
     <div className="space-y-8">
       <PageHeader eyebrow={S.settings.eyebrow} title={S.settings.title} subtitle={S.settings.subtitle} icon={<Settings className="size-6" />} />
       <EnvironmentCheck />
+      <ClientIpCard />
       <div className="grid items-start gap-8 lg:grid-cols-2">
         <AppearanceCard />
         <SchemeCard />

@@ -121,3 +121,21 @@ describe("migration 0005 (external domain route id)", () => {
     expect((await rows<{ route_id: string }>("SELECT route_id FROM domains WHERE id = 'ext-old'"))[0]!.route_id).toBe("r1");
   });
 });
+
+describe("migration 0006 (Real visitor IP)", () => {
+  it("only creates its own two tables and index, and enforces one entry per host and per app", async () => {
+    const m = env.TEST_MIGRATIONS.find((x) => x.name.startsWith("0006_"));
+    if (!m) throw new Error("migration 0006 not found");
+    const queries = m.queries.join("\n");
+    expect((queries.match(/CREATE TABLE/g) ?? []).length).toBe(2);
+    expect(queries).not.toMatch(/DROP |ALTER TABLE/);
+    const insert = (id: string, host: string, group: string | null) =>
+      env.DB.prepare("INSERT INTO client_ip_configs (id, site_host, deployment_group, paths, secret_enc, secret_set_at, created_at, updated_at) VALUES (?1, ?2, ?3, '[\"/a\"]', 'v1.x.y', 't', 't', 't')").bind(id, host, group).run();
+    await insert("c1", "a.convex.site", "g1");
+    await insert("c2", "b.convex.site", null);
+    await insert("c3", "c.convex.site", null);
+    await expect(insert("c4", "a.convex.site", null)).rejects.toThrow(/UNIQUE/i);
+    await expect(insert("c5", "d.convex.site", "g1")).rejects.toThrow(/UNIQUE/i);
+    await expect(env.DB.prepare("INSERT INTO client_ip_state (id) VALUES (2)").run()).rejects.toThrow(/CHECK/i);
+  });
+});

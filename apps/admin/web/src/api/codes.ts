@@ -42,6 +42,12 @@ export const ERR = {
   customHostnameExists: "custom_hostname_exists",
   customHostnamesNotEnabled: "custom_hostnames_not_enabled",
   hostnameRejected: "hostname_rejected",
+  // Real visitor IP (CLIENT_IP_SECRETS)
+  clientIpNotFound: "client_ip_not_found",
+  clientIpHostTaken: "client_ip_host_taken",
+  clientIpExists: "client_ip_exists",
+  clientIpChanged: "client_ip_changed",
+  invalidClientIpJson: "invalid_client_ip_json",
   // something that existed is gone
   routeNotFound: "route_not_found",
   deploymentNotFound: "deployment_not_found",

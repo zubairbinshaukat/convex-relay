@@ -2,6 +2,7 @@ import type { MeResponse } from "@convex-relay/shared";
 import { Hono } from "hono";
 import { auditRoutes } from "./audit-routes.js";
 import { authRoutes } from "./auth/routes.js";
+import { clientIpRoutes } from "./client-ip.js";
 import { defaultDeps, type Deps } from "./cloudflare.js";
 import type { AppEnv, Env } from "./env.js";
 import { ApiError } from "./errors.js";
@@ -45,6 +46,7 @@ export function createApp(overrides: Partial<Deps> = {}): Hono<AppEnv> {
   app.route("/api/deployments", aliasRoutes);
   app.route("/api", transferRoutes);
   app.route("/api/routes", routeRoutes);
+  app.route("/api/client-ip", clientIpRoutes);
 
   app.get("/api/me", (c) => {
     const session = c.get("session");

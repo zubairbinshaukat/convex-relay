@@ -711,6 +711,40 @@ describe("external domains (Mode B): the dashboard's client parses every real an
     expect(isUnavailable(await world.failure(() => request("/api/external-domains-v2")))).toBe(true);
   });
 });
+describe("Real visitor IP: the dashboard's client parses every real answer", () => {
+  it("generate, edit, rotate, mark applied, import and remove, with the codes the panel branches on", async () => {
+    const created = await createApp("quiz");
+    const empty = await world.exact(() => api.clientIp.list());
+    expect(empty).toMatchObject({ configs: [], pending: false, combined: { json: "{}", entries: 0 } });
+
+    const generated = await world.exact(() => api.clientIp.create({ siteHost: "gallant-civet-568.convex.site", paths: ["/quota-token"], deploymentGroup: created.group }));
+    const config = generated.configs[0]!;
+    expect(config).toMatchObject({ deploymentGroup: created.group, appName: "quiz.proxy.rulebox.org" });
+    expect(config.secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(generated.pending).toBe(true);
+    expect(hasCode(await world.failure(() => api.clientIp.create({ siteHost: "gallant-civet-568.convex.site", paths: ["/x"], deploymentGroup: null })), ERR.clientIpHostTaken)).toBe(true);
+    expect(hasCode(await world.failure(() => api.clientIp.create({ siteHost: "other-name-1.convex.site", paths: ["/x"], deploymentGroup: created.group })), ERR.clientIpExists)).toBe(true);
+
+    const edited = await world.exact(() => api.clientIp.patch(config.id, { paths: ["/quota-token", "/ip-debug"], expectedUpdatedAt: config.updatedAt }));
+    expect(isConflict(await world.failure(() => api.clientIp.patch(config.id, { paths: ["/x"], expectedUpdatedAt: config.updatedAt })))).toBe(true);
+    const rotated = await world.exact(() => api.clientIp.rotate(config.id, { expectedUpdatedAt: edited.configs[0]!.updatedAt }));
+    expect(rotated.configs[0]!.secret).not.toBe(config.secret);
+
+    expect(hasCode(await world.failure(() => api.clientIp.markApplied(generated.combined.version)), ERR.clientIpChanged)).toBe(true);
+    const applied = await world.exact(() => api.clientIp.markApplied(rotated.combined.version));
+    expect(applied.pending).toBe(false);
+
+    expect(hasCode(await world.failure(() => api.clientIp.importJson("{nope")), ERR.invalidClientIpJson)).toBe(true);
+    const imported = await world.exact(() => api.clientIp.importJson(JSON.stringify({ "zany-octopus-197.convex.site": { secret: "dev-secret", paths: ["/ip-debug"] } })));
+    expect(imported.results).toEqual([{ siteHost: "zany-octopus-197.convex.site", status: "created", deploymentGroup: null, appName: null }]);
+    expect(imported.state.pending).toBe(true);
+
+    const removed = await world.exact(() => api.clientIp.remove(config.id));
+    expect(removed.configs.map((c) => c.siteHost)).toEqual(["zany-octopus-197.convex.site"]);
+    expect(hasCode(await world.failure(() => api.clientIp.remove(config.id)), ERR.clientIpNotFound)).toBe(true);
+  });
+});
+
 describe("every code and action the UI maps is one the API can emit", () => {
   it("each code in ERR and WARN occurs in the Worker's source", () => {
     const missing = [...Object.values(ERR), ...Object.values(WARN)].filter((code) => !new RegExp(`["'\`]${code}["'\`]`).test(SOURCE_TEXT));

@@ -296,6 +296,7 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: Locati
       </section>
 
       <ClientIpPanel
+        group={route.deploymentGroup}
         target={route.target}
         siteTarget={all.find((r) => r.kind === "site")?.target ?? null}
         relaySiteHosts={entries.flatMap((e) => (e.site ? [e.site.hostname] : []))}

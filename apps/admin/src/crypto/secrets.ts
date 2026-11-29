@@ -7,7 +7,7 @@ import { fromBase64Url, randomBytes, toBase64Url, utf8 } from "./bytes.js";
  * made for one purpose (TOTP secret) cannot be decrypted as another (setup ticket). Every call
  * uses a fresh random 96-bit IV. Format: `v1.<iv>.<ciphertext+tag>` (base64url).
  */
-export type KeyPurpose = "totp-secret" | "setup-ticket";
+export type KeyPurpose = "totp-secret" | "setup-ticket" | "client-ip-secret";
 
 async function deriveKey(secret: string, purpose: KeyPurpose): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey("raw", utf8(secret), "HKDF", false, ["deriveKey"]);

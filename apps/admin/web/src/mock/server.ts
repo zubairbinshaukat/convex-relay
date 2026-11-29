@@ -26,7 +26,16 @@ import {
   auditQuerySchema,
   authStatusSchema,
   buildEnvLines,
+  buildClientIpSecretsJson,
   buildHostnamePair,
+  clientIpAppliedRequestSchema,
+  clientIpCreateRequestSchema,
+  clientIpImportRequestSchema,
+  clientIpImportResponseSchema,
+  clientIpListResponseSchema,
+  clientIpPatchRequestSchema,
+  clientIpRotateRequestSchema,
+  parseClientIpSecretsImport,
   convexUrls,
   deploymentCreateResponseSchema,
   deploymentDeleteResponseSchema,
@@ -66,6 +75,9 @@ import {
 } from "@convex-relay/shared";
 import type {
   ApiWarning,
+  ClientIpConfigDto,
+  ClientIpImportResult,
+  ClientIpListResponse,
   AuditEntryDto,
   CheckItem,
   DeploymentDto,
@@ -147,7 +159,38 @@ interface MockState {
   audit: AuditEntryDto[];
   nextAuditId: number;
   seq: number;
+  /** Real visitor IP: the saved CLIENT_IP_SECRETS entries (secrets in clear: this is a demo). */
+  clientIp: MockClientIp;
 }
+
+interface MockClientIpConfig {
+  id: string;
+  siteHost: string;
+  deploymentGroup: string | null;
+  paths: string[];
+  secret: string;
+  secretSetAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface MockClientIp {
+  configs: MockClientIpConfig[];
+  appliedVersion: string | null;
+  appliedAt: string | null;
+  changedAt: string | null;
+}
+
+const emptyClientIp = (): MockClientIp => ({ configs: [], appliedVersion: null, appliedAt: null, changedAt: null });
+
+/** Stand-in for the server's keyed hash: any change to the combined value gives a new version. */
+function mockVersion(json: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < json.length; i += 1) h = Math.imul(h ^ json.charCodeAt(i), 0x01000193) >>> 0;
+  return `v${h.toString(16).padStart(8, "0")}`;
+}
+
+const combinedOf = (configs: MockClientIpConfig[]): string => buildClientIpSecretsJson(configs);
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const hex = (n: number) => (0x10000000 + n * 7919).toString(16).padStart(32, "0").slice(-32);
@@ -170,6 +213,7 @@ function seed(scenario: Scenario, nowMs: number): MockState {
     audit: [],
     nextAuditId: 1,
     seq: 100,
+    clientIp: emptyClientIp(),
   };
 
   if (scenario === "fresh") {
@@ -225,6 +269,14 @@ function seed(scenario: Scenario, nowMs: number): MockState {
     route(7, { hostname: "habits.proxy.example.com", kind: "cloud", target: "https://quiet-otter-007.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-habits", projectLabel: "Habit tracker", isPrimary: true, pinned: "error", status: "error", statusDetail: "The Cloudflare hostname could not be attached. Delete this route and add it again.", lastSeenAt: null }),
     route(8, { hostname: "booking.proxy.example.com", kind: "cloud", target: "https://brave-fox-042.convex.cloud", domainName: "example.com", domainId: "dom-main", deploymentGroup: "grp-booking", projectLabel: "Booking page", isPrimary: true, enabled: false, pinned: "disabled", status: "disabled", statusDetail: "Paused by you (was active).", lastSeenAt: null }),
   ];
+  // Real visitor IP: the storefront is set up and the relay has the value; a second entry belongs to no app here.
+  state.clientIp.configs = [
+    { id: "cip-shop", siteHost: "calm-otter-456.convex.site", deploymentGroup: "grp-shop", paths: ["/quota-token", "/ip-debug"], secret: "5d2b8f0c41e9a7363b1f9c0d8e2a4b6c7d1e3f5a9b0c2d4e6f8a1b3c5d7e9f02", secretSetAt: iso(nowMs - 20 * hour), createdAt: iso(nowMs - 20 * hour), updatedAt: iso(nowMs - 20 * hour) },
+    { id: "cip-legacy", siteHost: "lonely-heron-111.convex.site", deploymentGroup: null, paths: ["/contact"], secret: "9a0e7c5b3d1f2e4a6c8b0d9f1e3a5c7b2d4f6e8a0c1b3d5f7e9a2c4b6d8f0e1a", secretSetAt: iso(nowMs - 60 * hour), createdAt: iso(nowMs - 60 * hour), updatedAt: iso(nowMs - 60 * hour) },
+  ];
+  state.clientIp.appliedVersion = mockVersion(combinedOf(state.clientIp.configs));
+  state.clientIp.appliedAt = iso(nowMs - 19 * hour);
+  state.clientIp.changedAt = iso(nowMs - 20 * hour);
   // Enough history to exercise "Load more" (page size 20). Actions are the ones the real API writes.
   const actions: [string, string | null, "ok" | "error", string | null][] = [
     ["auth.login", "demo", "ok", "totp"],
@@ -304,6 +356,7 @@ export function createMockServer(options: MockOptions = {}): MockServer {
   const latency = options.latency ?? 0;
   let scenario: Scenario = options.scenario ?? "demo";
   let state = load() ?? seed(scenario, now());
+  state.clientIp ??= emptyClientIp(); // a demo saved by an older version
   let forcedFailure: { status: number; code: string } | null = null;
   let failDelete = false;
   let lastStamp = 0;
@@ -1321,6 +1374,161 @@ export function createMockServer(options: MockOptions = {}): MockServer {
       { dryRun: false, results, remaining, nextCursor: remaining.length > 0 ? at : null, total: planned.length, counts, warnings: [], note: counts.created + counts.updated > 0 ? PROPAGATION_NOTE : null },
       "import result",
     );
+  });
+
+  // --- Real visitor IP (CLIENT_IP_SECRETS) ---------------------------------
+
+  const invalid = (issues: { path: PropertyKey[]; message: string }[]) => {
+    const issue = issues[0];
+    const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+    return fail(400, "invalid_request", `${where}${issue?.message ?? "Invalid request."}`, "Fix the request body and retry.");
+  };
+  const parseBody = <T,>(schema: ZodType<T>, body: unknown): T => {
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) throw invalid(parsed.error.issues);
+    return parsed.data;
+  };
+  const appName = (group: string): string | null => {
+    const rows = groupRows(group);
+    if (rows.length === 0) return null;
+    const primary = rows.find((r) => r.kind === "cloud" && r.isPrimary) ?? rows.find((r) => r.kind === "cloud") ?? rows[0]!;
+    return primary.projectLabel ?? primary.hostname;
+  };
+  const appForHost = (siteHost: string, taken: Set<string>): string | null => {
+    const name = siteHost.split(".")[0];
+    const groups = [...new Set(state.routes.filter((r) => parseDeploymentInput(r.target) === name).map((r) => r.deploymentGroup))].sort();
+    return groups.find((g) => !taken.has(g)) ?? null;
+  };
+  const clientIpState = (): ClientIpListResponse => {
+    const ci = state.clientIp;
+    const configs: ClientIpConfigDto[] = [...ci.configs]
+      .sort((a, b) => (a.siteHost < b.siteHost ? -1 : 1))
+      .map((c) => {
+        const name = c.deploymentGroup === null ? null : appName(c.deploymentGroup);
+        return { id: c.id, siteHost: c.siteHost, paths: [...c.paths], secret: c.secret, deploymentGroup: name === null ? null : c.deploymentGroup, appName: name, secretSetAt: c.secretSetAt, createdAt: c.createdAt, updatedAt: c.updatedAt };
+      });
+    const json = combinedOf(ci.configs);
+    const version = mockVersion(json);
+    return {
+      configs,
+      combined: { json, version, entries: ci.configs.length, bytes: new TextEncoder().encode(json).length, skipped: [] },
+      applied: { version: ci.appliedVersion, at: ci.appliedAt },
+      changedAt: ci.changedAt,
+      pending: version !== ci.appliedVersion && (ci.configs.length > 0 || ci.appliedVersion !== null),
+    };
+  };
+  const newSecret = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const clientIpOrThrow = (id: string) => {
+    const c = state.clientIp.configs.find((x) => x.id === id);
+    if (!c) throw fail(404, "client_ip_not_found", "No Real visitor IP setup with this id.", "Reload the page; it may have been removed.");
+    return c;
+  };
+  const staleClientIp = () => fail(409, "conflict", "This Real visitor IP setup was changed somewhere else.", "Reload it and apply your change again.");
+  const hostTakenClientIp = (id: string) => fail(409, "client_ip_host_taken", "This Convex site host already has a Real visitor IP setup.", "Open that setup instead, or remove it first.", undefined, { id });
+  const changedClientIp = () => (state.clientIp.changedAt = stamp());
+
+  on("GET", "/api/client-ip", true, clientIpListResponseSchema, () => clientIpState());
+
+  on("POST", "/api/client-ip", true, clientIpListResponseSchema, ({ body }) => {
+    const b = parseBody(clientIpCreateRequestSchema, body);
+    const existing = state.clientIp.configs.find((c) => c.siteHost === b.siteHost);
+    if (existing) throw hostTakenClientIp(existing.id);
+    if (b.deploymentGroup !== null) {
+      groupOrThrow(b.deploymentGroup);
+      if (state.clientIp.configs.some((c) => c.deploymentGroup === b.deploymentGroup)) throw fail(409, "client_ip_exists", "This app already has a Real visitor IP setup.", "Reload the app; its setup is shown there.");
+    }
+    const t = stamp();
+    state.clientIp.configs.push({ id: nextId("cip"), siteHost: b.siteHost, deploymentGroup: b.deploymentGroup, paths: b.paths, secret: newSecret(), secretSetAt: t, createdAt: t, updatedAt: t });
+    changedClientIp();
+    log("client_ip.create", b.siteHost, "ok", `paths=${b.paths.length}`);
+    return new Reply(201, clientIpState());
+  });
+
+  on("POST", "/api/client-ip/import", true, clientIpImportResponseSchema, ({ body }) => {
+    const b = parseBody(clientIpImportRequestSchema, body);
+    const parsed = parseClientIpSecretsImport(b.json);
+    if (!parsed.ok) throw fail(400, "invalid_client_ip_json", parsed.message, "Paste the whole CLIENT_IP_SECRETS line exactly as it is on the relay.");
+    const ci = state.clientIp;
+    const taken = new Set(ci.configs.flatMap((c) => (c.deploymentGroup !== null && appName(c.deploymentGroup) !== null ? [c.deploymentGroup] : [])));
+    const results: ClientIpImportResult[] = [];
+    const t = stamp();
+    for (const e of parsed.entries) {
+      const row = ci.configs.find((c) => c.siteHost === e.siteHost);
+      if (row) {
+        const linked = row.deploymentGroup !== null && appName(row.deploymentGroup) !== null ? row.deploymentGroup : null;
+        const group = linked ?? appForHost(e.siteHost, taken);
+        if (group !== null) taken.add(group);
+        const same = row.secret === e.secret && row.paths.join("\n") === e.paths.join("\n") && group === row.deploymentGroup;
+        if (!same) {
+          if (row.secret !== e.secret) row.secretSetAt = t;
+          Object.assign(row, { secret: e.secret, paths: [...e.paths], deploymentGroup: group, updatedAt: stamp() });
+        }
+        results.push({ siteHost: e.siteHost, status: same ? "unchanged" : "updated", deploymentGroup: group, appName: group === null ? null : appName(group) });
+      } else {
+        const group = appForHost(e.siteHost, taken);
+        if (group !== null) taken.add(group);
+        ci.configs.push({ id: nextId("cip"), siteHost: e.siteHost, deploymentGroup: group, paths: [...e.paths], secret: e.secret, secretSetAt: t, createdAt: t, updatedAt: t });
+        results.push({ siteHost: e.siteHost, status: "created", deploymentGroup: group, appName: group === null ? null : appName(group) });
+      }
+    }
+    if (results.some((r) => r.status !== "unchanged")) changedClientIp();
+    const current = clientIpState();
+    const markedApplied = buildClientIpSecretsJson(parsed.entries) === current.combined.json && ci.appliedVersion !== current.combined.version;
+    if (markedApplied) {
+      ci.appliedVersion = current.combined.version;
+      ci.appliedAt = t;
+    }
+    const count = (s: string) => results.filter((r) => r.status === s).length;
+    log("client_ip.import", null, "ok", `created=${count("created")} updated=${count("updated")} unchanged=${count("unchanged")}`);
+    return { results, markedApplied, state: clientIpState() };
+  });
+
+  on("POST", "/api/client-ip/applied", true, clientIpListResponseSchema, ({ body }) => {
+    const b = parseBody(clientIpAppliedRequestSchema, body);
+    const current = clientIpState();
+    if (b.version !== current.combined.version) throw fail(409, "client_ip_changed", "The combined value changed after you copied it.", "Copy the new line, paste it into the relay secret, then mark it again.", undefined, { version: current.combined.version });
+    state.clientIp.appliedVersion = b.version;
+    state.clientIp.appliedAt = stamp();
+    log("client_ip.applied", null, "ok", `entries=${current.combined.entries}`);
+    return clientIpState();
+  });
+
+  on("PATCH", "/api/client-ip/:id", true, clientIpListResponseSchema, ({ params, body }) => {
+    const b = parseBody(clientIpPatchRequestSchema, body);
+    const c = clientIpOrThrow(params[0]!);
+    if (b.expectedUpdatedAt !== c.updatedAt) throw staleClientIp();
+    if (b.siteHost !== undefined && b.siteHost !== c.siteHost) {
+      const other = state.clientIp.configs.find((x) => x.siteHost === b.siteHost);
+      if (other) throw hostTakenClientIp(other.id);
+    }
+    if (b.deploymentGroup !== undefined && b.deploymentGroup !== c.deploymentGroup) groupOrThrow(b.deploymentGroup);
+    const next = { siteHost: b.siteHost ?? c.siteHost, paths: b.paths ?? c.paths, deploymentGroup: b.deploymentGroup ?? c.deploymentGroup };
+    const changed = next.siteHost !== c.siteHost || next.paths.join("\n") !== c.paths.join("\n") || next.deploymentGroup !== c.deploymentGroup;
+    if (changed) {
+      Object.assign(c, next, { updatedAt: stamp() });
+      changedClientIp();
+      log("client_ip.update", c.siteHost);
+    }
+    return clientIpState();
+  });
+
+  on("POST", "/api/client-ip/:id/rotate", true, clientIpListResponseSchema, ({ params, body }) => {
+    const b = parseBody(clientIpRotateRequestSchema, body);
+    const c = clientIpOrThrow(params[0]!);
+    if (b.expectedUpdatedAt !== c.updatedAt) throw staleClientIp();
+    const t = stamp();
+    Object.assign(c, { secret: newSecret(), secretSetAt: t, updatedAt: t });
+    changedClientIp();
+    log("client_ip.rotate", c.siteHost);
+    return clientIpState();
+  });
+
+  on("DELETE", "/api/client-ip/:id", true, clientIpListResponseSchema, ({ params }) => {
+    const c = clientIpOrThrow(params[0]!);
+    state.clientIp.configs = state.clientIp.configs.filter((x) => x !== c);
+    changedClientIp();
+    log("client_ip.delete", c.siteHost);
+    return clientIpState();
   });
 
   // --- fetch entry point ---------------------------------------------------

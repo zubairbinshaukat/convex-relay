@@ -73,6 +73,35 @@ for (const scheme of ["light", "dark"] as const) {
     await ctx.close();
   });
 
+  test(`Real visitor IP screens have no automated WCAG AA violations (${scheme})`, async ({ browser }) => {
+    const ctx = await browser.newContext({ colorScheme: scheme, reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
+    const page = await ctx.newPage();
+    await page.goto("/?scenario=demo&latency=0&cert=600");
+    await login(page);
+    // Saved state (storefront), with the secret shown and the agent steps open.
+    await page.evaluate(() => (location.hash = "#route/rt-1"));
+    const panel = page.locator("section", { has: page.getByRole("heading", { name: "Real visitor IP" }) });
+    await expect(panel.getByLabel("Secret", { exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: "Show the secret" }).first().click();
+    await panel.getByText("Settings and steps").click();
+    await audit(page, "Real visitor IP saved");
+    await panel.getByRole("button", { name: "Rotate", exact: true }).click();
+    await audit(page, "rotate confirm");
+    await page.getByRole("button", { name: "Cancel" }).click();
+    // Not saved yet (team chat): the setup flow.
+    await page.evaluate(() => (location.hash = "#route/rt-5"));
+    const fresh = page.locator("section", { has: page.getByRole("heading", { name: "Real visitor IP" }) });
+    await fresh.getByText("Set it up").click();
+    await audit(page, "Real visitor IP setup");
+    await page.keyboard.press("Escape");
+    // Account level: the Settings card and the import dialog.
+    await page.evaluate(() => (location.hash = "#settings"));
+    await page.getByRole("button", { name: "Import current JSON" }).click();
+    await page.getByLabel("Current CLIENT_IP_SECRETS").fill("{nope");
+    await audit(page, "import dialog with an error");
+    await ctx.close();
+  });
+
   test(`first run and setup screens have no automated WCAG AA violations (${scheme})`, async ({ browser }) => {
     const ctx = await browser.newContext({ colorScheme: scheme, reducedMotion: "reduce", viewport: { width: 1280, height: 900 } });
     const page = await ctx.newPage();

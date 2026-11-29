@@ -49,7 +49,7 @@ export async function json<T = Record<string, unknown>>(response: Response): Pro
 
 export async function resetDb(): Promise<void> {
   await env.DB.batch(
-    ["sessions", "recovery_codes", "auth_attempts", "audit_log", "admin", "routes", "domains"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
+    ["sessions", "recovery_codes", "auth_attempts", "audit_log", "admin", "client_ip_configs", "client_ip_state", "routes", "domains"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)),
   );
 }
 

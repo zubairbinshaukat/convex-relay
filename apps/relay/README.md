@@ -98,6 +98,12 @@ the secret), deploy it, then `wrangler secret put CLIENT_IP_SECRETS` with the de
 (or put the previous JSON); the Convex env var can stay, it is inert without the headers. Rotate by setting `RELAY_CLIENT_IP_SECRET_PREV` to the old value
 and `RELAY_CLIENT_IP_SECRET` to the new one on Convex, then updating the Worker secret, then removing `_PREV`.
 
+A Worker secret can't be read back, so the admin dashboard keeps every entry (D1 table `client_ip_configs`, migration 0006; secrets
+encrypted with a key derived from the admin's `SESSION_SECRET`) and shows the whole value as one line to copy: each app's
+"Real visitor IP" panel (Generate, Rotate, host and paths) and Settings → Real visitor IP (all entries, the combined line, and a
+one-time "Import current JSON" for a value that is already live). The admin never writes this secret itself: paste the line, then
+press "I've updated the relay secret" so the dashboard knows which version the relay has.
+
 ## Behaviour notes
 
 - Response header `x-relay: 1` is added to every relayed response, including `101`

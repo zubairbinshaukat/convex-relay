@@ -1,9 +1,9 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { hasCode } from "../../api/client";
 import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
-import { useInvalidateRoutes } from "../../api/queries";
+import { qk, useClientIp, useInvalidateRoutes } from "../../api/queries";
 import type { RouteView } from "../../api/types";
 import { groupHostnames } from "../../lib/hostnames";
 import { S } from "../../strings";
@@ -14,6 +14,7 @@ import { Callout } from "../../ui/primitives";
 import { useToast } from "../../ui/Toast";
 import { showReminder } from "../../lib/reminders";
 import { RemoveHostnameDialog } from "./RemoveHostnameDialog";
+import { useStoreClientIp } from "../clientIp/parts";
 
 interface FailedRoute {
   hostname: string;
@@ -44,6 +45,12 @@ export function DeleteRouteDialog({ route, all, onClose, onDeleted }: { route: R
   const toast = useToast();
   const invalidate = useInvalidateRoutes();
   const [wholeApp, setWholeApp] = useState(false);
+  // Real visitor IP: the app's saved entry (if any). Deleting the app asks whether it goes too; kept, it becomes "not linked".
+  const qc = useQueryClient();
+  const storeClientIp = useStoreClientIp();
+  const clientIp = useClientIp();
+  const ipConfig = clientIp.data?.configs.find((c) => c.deploymentGroup === route.deploymentGroup) ?? null;
+  const [removeIp, setRemoveIp] = useState(true);
   const entries = groupHostnames(all.filter((r) => r.deploymentGroup === route.deploymentGroup));
   const entry = entries.find((e) => e.cloud.id === route.id || e.site?.id === route.id);
   const hostnames = entry ? [entry.cloud.hostname, ...(entry.site ? [entry.site.hostname] : [])] : [route.hostname];
@@ -53,8 +60,20 @@ export function DeleteRouteDialog({ route, all, onClose, onDeleted }: { route: R
     onSuccess: async (result) => {
       // The reminder is published first: deleting makes this very dialog (and the route page) go away.
       if (result.reminder.length > 0) showReminder(result.reminder);
+      let note: string | undefined;
+      if (ipConfig && removeIp) {
+        try {
+          storeClientIp(await api.clientIp.remove(ipConfig.id));
+          note = S.clientIp.savedToastBody;
+        } catch {
+          await qc.invalidateQueries({ queryKey: qk.clientIp });
+        }
+      } else if (ipConfig) {
+        await qc.invalidateQueries({ queryKey: qk.clientIp });
+        note = S.clientIp.deleteApp.keptToast;
+      }
       await invalidate();
-      toast({ title: S.routes.detail.deletedToast });
+      toast({ title: S.routes.detail.deletedToast, ...(note ? { description: note } : {}) });
       onClose();
       onDeleted?.();
     },
@@ -103,6 +122,15 @@ export function DeleteRouteDialog({ route, all, onClose, onDeleted }: { route: R
             ))}
           </ul>
         </div>
+        {ipConfig ? (
+          <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border border-line bg-surface p-3.5 text-sm">
+            <input type="checkbox" className="mt-0.5 size-5 accent-(--primary)" checked={removeIp} onChange={(e) => setRemoveIp(e.target.checked)} />
+            <span>
+              <span className="font-semibold">{S.clientIp.deleteApp.label}</span>
+              <span className="block text-muted">{S.clientIp.deleteApp.hint(ipConfig.siteHost)}</span>
+            </span>
+          </label>
+        ) : null}
         {incomplete.length > 0 ? (
           <Callout tone="bad" urgent title={S.routes.detail.deleteIncompleteTitle}>
             <p>{S.routes.detail.deleteIncompleteBody}</p>

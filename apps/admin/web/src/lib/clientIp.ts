@@ -1,7 +1,9 @@
 /**
  * "Real visitor IP" helpers (relay secret `CLIENT_IP_SECRETS`, see apps/relay/README.md). Pure functions only: the dashboard
- * never writes the Worker secret or a Convex env var, it only builds text for the owner to copy.
+ * never writes the Worker secret or a Convex env var, it only builds text for the owner to copy. The entries themselves
+ * are saved by the admin API (`/api/client-ip`), which also builds the combined value.
  */
+import { isClientIpPath, type ClientIpConfigDto } from "@convex-relay/shared";
 
 /** Env var name the copied agent instructions tell the app to read. */
 export const CLIENT_IP_ENV_VAR = "RELAY_CLIENT_IP_SECRET";
@@ -45,8 +47,6 @@ export function checkSiteHost(input: string): HostCheck {
   return { ok: true, host };
 }
 
-const PATH = /^\/[A-Za-z0-9\-._~!$&'()*+;=:@%/]*$/;
-
 /** Paths typed one per line (or separated by commas/spaces). Exact paths starting with `/`, no query or fragment. Deduplicated, order kept. */
 export function parsePaths(text: string): { paths: string[]; invalid: string[] } {
   const paths: string[] = [];
@@ -54,7 +54,7 @@ export function parsePaths(text: string): { paths: string[]; invalid: string[] }
   for (const raw of text.split(/[\s,]+/)) {
     const p = raw.trim();
     if (p === "") continue;
-    if (!PATH.test(p) || p.length > 200) {
+    if (!isClientIpPath(p)) {
       if (!invalid.includes(p)) invalid.push(p);
     } else if (!paths.includes(p)) {
       paths.push(p);
@@ -63,35 +63,24 @@ export function parsePaths(text: string): { paths: string[]; invalid: string[] }
   return { paths, invalid };
 }
 
-/** Letters, digits, `-` and `_`: valid as a header value for the relay and safe to paste into a shell command. */
-const SECRET = /^[A-Za-z0-9_-]+$/;
+export const pathsToText = (paths: readonly string[]): string => paths.join("\n");
+
+/** Shorter than what Generate makes: worth rotating (imported secrets can be anything the relay accepts). */
 export const MIN_SECRET_LENGTH = 32;
-
-export type SecretProblem = "empty" | "chars" | "short";
-export function checkSecret(secret: string): SecretProblem | null {
-  if (secret === "") return "empty";
-  if (!SECRET.test(secret)) return "chars";
-  if (secret.length < MIN_SECRET_LENGTH) return "short";
-  return null;
-}
-
-/** 32 random bytes as 64 hex characters (Web Crypto). */
-export function generateSecret(bytes = 32, random: (a: Uint8Array) => Uint8Array = (a) => crypto.getRandomValues(a)): string {
-  const buf = random(new Uint8Array(bytes));
-  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
-}
+export const isWeakSecret = (secret: string): boolean => secret.length < MIN_SECRET_LENGTH;
 
 /**
- * This host's entry for the relay secret `CLIENT_IP_SECRETS`, as one line of JSON (`wrangler secret put` reads a single line).
- * It is a whole object with one key; the owner merges it with the entries already there.
+ * The saved entry of an app: the one linked to its deployment group, else an unlinked one for the app's own Convex host
+ * (saved before the app existed, or kept when an earlier app was removed).
  */
-export function buildClientIpEntry(host: string, secret: string, paths: readonly string[]): string {
-  return JSON.stringify({ [host]: { secret, paths: [...paths] } });
+export function configForApp(configs: readonly ClientIpConfigDto[], group: string, siteHost: string | null): ClientIpConfigDto | null {
+  return configs.find((c) => c.deploymentGroup === group) ?? (siteHost === null ? null : (configs.find((c) => c.deploymentGroup === null && c.siteHost === siteHost) ?? null));
 }
-
 /** The Convex command that stores the same secret on the app's dev deployment. */
 export function convexEnvCommand(secret: string, envVar = CLIENT_IP_ENV_VAR): string {
-  return `npx convex env set ${envVar} ${secret}`;
+  // A generated secret is hex; an imported one may hold shell characters, so quote it (POSIX shells).
+  const value = /^[A-Za-z0-9_-]+$/.test(secret) ? secret : `'${secret.replaceAll("'", `'\\''`)}'`;
+  return `npx convex env set ${envVar} ${value}`;
 }
 
 /** The debug path the instructions use: the first listed path with "debug" in it, else the default. */
