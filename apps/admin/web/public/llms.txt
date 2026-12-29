@@ -1,0 +1,69 @@
+# Convex Relay: guide for coding agents
+
+> The user gave you one or more proxy addresses that belong to this relay. They are drop-in replacements for their app's Convex URLs. Read this once, make the change, and carry on with your task. No login or API key is needed, and nothing has to be installed.
+
+## What the addresses are
+
+Some networks block `*.convex.cloud` and `*.convex.site`. The relay is a small proxy on the user's own domain that forwards everything (HTTP and WebSockets) to their real Convex deployment. The backend, data and functions are unchanged.
+
+| Proxy address | Replaces | Used for |
+|---|---|---|
+| `https://<name>.<base>` | `https://<deployment>.convex.cloud` | Convex client: queries, mutations, actions, WebSocket, file storage |
+| `https://<name>-site.<base>` | `https://<deployment>.convex.site` | HTTP actions, webhooks, sign-in callbacks |
+
+- One address pair points at exactly one deployment. Dev and prod have different pairs.
+- The `-site` address is optional. If you were given only the main address, check whether the `-site` one exists before you use it (next section).
+- The host you are reading this on is the dashboard. It is not a Convex URL: never put it in an app.
+
+## Check an address
+
+`GET https://<address>/_relay/health` returns `{"ok":true,"host":"...","routed":true}`.
+
+- `routed: true`: ready to use.
+- `routed: false`, or `{"error":"unknown_host"}`: not set up, or paused. Tell the user.
+- No connection or a certificate error: it may be only a few minutes old. Try again shortly, then tell the user.
+
+The relay does not reveal which deployment an address points at. If the user did not say, and the name and the project's config do not make it clear whether it is dev or prod, ask that one question. Never guess for production.
+
+## Use it
+
+1. Find where the app sets its Convex client URL and change only the value. Keep the variable name the app already uses:
+   - Vite: `VITE_CONVEX_URL=https://<name>.<base>`
+   - Next.js: `NEXT_PUBLIC_CONVEX_URL=https://<name>.<base>`
+   - Expo: `EXPO_PUBLIC_CONVEX_URL=https://<name>.<base>`
+   - Anything else: the URL passed to the Convex client.
+2. If browser code calls HTTP actions, point that URL at the `-site` address. Look for code that builds it by replacing `.convex.cloud` with `.convex.site`: that does not work with a proxy address, so give it its own variable.
+3. If the app has a Content-Security-Policy, allow `https://` and `wss://` for the main address, and `https://` for the `-site` one, in `connect-src` (and in `img-src` / `media-src` if it shows Convex files).
+4. Set the same variables where the app is hosted (Vercel, Netlify, Cloudflare and so on) and redeploy. These values are built into the bundle, so changing them without a rebuild does nothing. If you cannot reach the host's settings, give the user the exact lines.
+
+### Do not change
+
+- `CONVEX_DEPLOYMENT`, `CONVEX_DEPLOY_KEY`, `CONVEX_SELF_HOSTED_*` and anything else the Convex CLI uses. The CLI talks to Convex directly.
+- `CONVEX_CLOUD_URL` and `CONVEX_SITE_URL` inside the Convex deployment. Convex sets them itself, and auth token issuers can depend on them: changing them can break sign-in.
+- Auth config (`convex/auth.config.ts`), issuers, and server-to-server webhooks that already work.
+
+### Common traps
+
+- **`npx convex dev` can write the `.convex.cloud` URL back into `.env.local`.** Check the value after running it.
+- **`npx convex deploy --cmd '<build>'` passes the direct Convex URL to the build,** which overrides the proxy address. Make the build command set the variable itself, or have the app read a separate variable (for example `VITE_CONVEX_PROXY_URL`) first and fall back to the usual one.
+- **File URLs** from `ctx.storage.getUrl()` and `ctx.storage.generateUploadUrl()` still start with `https://<deployment>.convex.cloud`. If browsers load or upload files, replace that origin with the main proxy address and keep the path and query.
+
+## Does the app need the visitor's IP?
+
+Behind the relay, Convex sees the relay's IP, not the visitor's. Most apps never look at it. Decide it yourself, do not ask the user:
+
+Search the Convex functions, mainly `httpAction` code, for `x-forwarded-for`, `cf-connecting-ip`, `x-real-ip`, `forwarded`, or limits and logs keyed by IP.
+
+**Nothing found: the app does not need it.** Do not mention it, do not ask, just continue with the proxy addresses. Limits keyed by user, session or email are not affected.
+
+**Found, and browsers reach that HTTP action:** the relay can pass the real IP, but only the user can turn it on. Switch everything else to the proxy now, leave the calls to those paths on their current URL, and ask the user once, listing the exact paths you found:
+
+> This app reads the visitor's IP on these paths: `<paths>`. Please open the relay dashboard, open this app, go to "Real visitor IP", enter these paths plus `/ip-debug`, and press Generate. Then press "Copy instructions for your AI agent" and paste them here, set the secret in Convex with the command shown there, and press "Apply to relay".
+
+Then follow the instructions they paste. Do not build your own version, do not trust an IP header without the secret check described there, and never ask the user to paste the secret into the chat.
+
+## Finish
+
+1. Check `/_relay/health` on each address you used.
+2. Run the app and confirm it loads data. In the browser's Network tab the WebSocket goes to the proxy address with status 101, and relayed responses carry an `x-relay: 1` header.
+3. Tell the user in a line or two what you changed and which hosting variables they still have to set, if any.

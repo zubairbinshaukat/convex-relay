@@ -7,7 +7,8 @@ import { ERR } from "../../api/codes";
 import { api } from "../../api/endpoints";
 import { useInvalidateRoutes, useRouteDetail, useRoutes } from "../../api/queries";
 import type { CheckView, DeploymentCreateResponse } from "../../api/types";
-import { envLines, previewHostnames, type NameProblem } from "../../lib/hostnames";
+import { buildAgentMessage } from "../../lib/agentMessage";
+import { deploymentName, envLines, previewHostnames, type NameProblem } from "../../lib/hostnames";
 import { useDebounced } from "../../lib/hooks";
 import type { LocationApi } from "../../lib/location";
 import { readPref, removePref, writePref } from "../../lib/storage";
@@ -451,6 +452,12 @@ function Progress({ created, nav }: { created: DeploymentCreateResponse; nav: Lo
       {created.warnings.map((w) => <Callout key={w.code} tone="warn">{w.message}</Callout>)}
       {detail.isError ? <ErrorMessage error={detail.error} onRetry={() => void detail.refetch()} /> : null}
       <CopyBlock label={S.routes.detail.envFor("Vite")} value={lines.vite} hint={S.routes.detail.envHint} />
+      <CopyBlock
+        label={S.routes.detail.agentLabel}
+        hint={S.routes.detail.agentHint}
+        copyAriaLabel={S.routes.detail.agentCopyAria}
+        value={buildAgentMessage({ origin: window.location.origin, deployment: deploymentName(first.target), cloudHost: first.hostname, siteHost: site?.hostname ?? null })}
+      />
       {!done ? <p className="text-sm text-muted">{S.routes.status[route.status].explain}</p> : null}
     </div>
   );

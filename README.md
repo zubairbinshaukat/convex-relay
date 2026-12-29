@@ -358,6 +358,7 @@ The admin Worker validates your session on every `/api` call, writes to D1 (sour
 | Any other client | your Convex client URL setting | `https://<name>.<base>` |
 | `.site` address | wherever you use it (`CONVEX_SITE_URL`, webhook URLs, auth provider callbacks) | `https://<name>-site.<base>` |
 
+- **Using a coding agent?** Copy the "Message for your AI agent" from the app's details. It lists the addresses and links to `https://<ADMIN_HOST>/llms.txt`, a public guide (no login, no app data) that tells the agent how to use them and when to ask you about [real visitor IP](apps/relay/README.md#real-client-ip-opt-in-client_ip_secrets).
 - **Webhooks and sign-in callbacks:** update every third party that calls your `.convex.site` address (payment webhooks, OAuth providers) to the `-site` address, or leave them as they are if they are server-to-server and not affected by the block.
 - **Moving an app to another domain:** add a second address to the same app (app details → Addresses → Add another address), switch your app over, watch "last used" on the old one, then remove it.
 - **Frontend hosting does not matter.** Set the variable in Vercel, Netlify or anywhere else and redeploy.

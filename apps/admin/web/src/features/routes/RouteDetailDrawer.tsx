@@ -8,6 +8,7 @@ import { api } from "../../api/endpoints";
 import { fetchRouteDetail } from "../../api/loaders";
 import { qk, useInvalidateRoutes, useRouteDetail } from "../../api/queries";
 import type { RouteDetailView } from "../../api/types";
+import { buildAgentMessage } from "../../lib/agentMessage";
 import { deploymentName, envLines, groupHostnames, partnerHostname, worstStatus } from "../../lib/hostnames";
 import type { LocationApi } from "../../lib/location";
 import { timeAgo } from "../../lib/time";
@@ -237,6 +238,14 @@ function DetailBody({ data, nav, refetch }: { data: RouteDetailView; nav: Locati
         ) : null}
         {picked ? <CopyBlock label={S.routes.detail.urlLabel} value={`https://${picked.cloud.hostname}`} /> : null}
         {picked?.site ? <CopyBlock label={S.routes.detail.siteUrlLabel} value={`https://${picked.site.hostname}`} /> : null}
+        {picked ? (
+          <CopyBlock
+            label={S.routes.detail.agentLabel}
+            hint={S.routes.detail.agentHint}
+            copyAriaLabel={S.routes.detail.agentCopyAria}
+            value={buildAgentMessage({ origin: window.location.origin, deployment: initialTarget, cloudHost: picked.cloud.hostname, siteHost: picked.site?.hostname ?? null })}
+          />
+        ) : null}
         {lines ? (
           <Tabs defaultValue="vite">
             <TabList aria-label={S.routes.detail.connectTitle}>
